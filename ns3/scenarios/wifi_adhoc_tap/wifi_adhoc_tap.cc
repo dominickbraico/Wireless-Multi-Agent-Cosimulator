@@ -4,6 +4,10 @@
 //
 //   wifi_adhoc_tap --config=<experiment.yaml> [--log-dir=<dir>] [--duration=<s>]
 // network.wifi.standard: 80211a (default), 80211g, 80211n, 80211ac or 80211ax; optional network.wifi.band: 5GHZ | 2_4GHZ.
+// Every key added after the first release is optional and its default reproduces the earlier behaviour
+// (docs/CONFIGURATION.md lists them with the ns-3 attribute each one sets).
+
+#include "correlated-shadowing-loss-model.h"
 
 #include "ns3/core-module.h"
 #include "ns3/mobility-module.h"
@@ -42,11 +46,20 @@ struct AgentCfg
     Vector position; // initial ghost-node position (world frame, meters)
 };
 
+// One entry of network.channel.loss; which fields are used depends on `type`.
 struct LossCfg
 {
-    double exponent;
-    double refDistance;
-    double refLoss;
+    std::string type; // LogDistance | CorrelatedShadowing | Nakagami
+    // LogDistance
+    double exponent = 0;    // path-loss exponent n (dimensionless)
+    double refDistance = 0; // d0, m
+    double refLoss = 0;     // loss at d0, dB
+    // CorrelatedShadowing (correlated-shadowing-loss-model.h, Gudmundson 1991)
+    double sigmaDb = 0;     // shadowing standard deviation, dB
+    double decorrM = 0;     // decorrelation distance, m
+    int64_t stream = 0;     // first RNG stream index passed to AssignStreams (fixed for reproducibility)
+    // Nakagami
+    double m = 0;           // Nakagami shape parameter, used for m0, m1 and m2 (all distance ranges)
 };
 
 struct Cfg
@@ -60,10 +73,17 @@ struct Cfg
     std::string syncMode;
     double hardLimitS;
     double maxLagMs;
-    std::string dataMode;
-    std::string ctrlMode;
+    std::string rateManager = "ConstantRate"; // ConstantRate | Minstrel | MinstrelHt
+    std::string dataMode;                     // ConstantRate only
+    std::string ctrlMode;                     // ConstantRate only
     std::string standard = "80211a";
     std::string band = "5GHZ"; // 5GHZ | 2_4GHZ
+    int channelNumber = 0;     // 0 = the standard's default channel in the band
+    int channelWidthMhz = 0;   // 0 = the standard's default width
+    int spatialStreams = 1;
+    bool shortGi = false;
+    int macQueueMaxPackets = -1;   // <0 = ns-3 default (500 packets in 3.48)
+    double macQueueMaxDelayMs = -1; // <0 = ns-3 default (500 ms in 3.48)
     double txPowerDbm;
     int retryLimit; // <0 = ns-3 default
     double rxNoiseFigureDb = 7.0;
@@ -132,11 +152,52 @@ LoadConfig(const std::string& path)
     c.band = w["band"].as<std::string>(c.standard == "80211g" ? "2_4GHZ" : "5GHZ");
     NS_ABORT_MSG_IF(c.band != "5GHZ" && c.band != "2_4GHZ", "network.wifi.band must be 5GHZ or 2_4GHZ");
     NS_ABORT_MSG_IF(w["mac"].as<std::string>() != "adhoc", "only adhoc MAC supported");
-    NS_ABORT_MSG_IF(w["rate_manager"].as<std::string>() != "ConstantRate",
-                    "only ConstantRate supported so far");
+    const bool htCapable = c.standard == "80211n" || c.standard == "80211ac" || c.standard == "80211ax";
+    c.rateManager = w["rate_manager"].as<std::string>();
+    if (c.rateManager == "ConstantRate")
+    {
+        NS_ABORT_MSG_IF(!w["data_mode"] || !w["control_mode"],
+                        "network.wifi.rate_manager ConstantRate needs network.wifi.data_mode and network.wifi.control_mode");
+        c.dataMode = w["data_mode"].as<std::string>();
+        c.ctrlMode = w["control_mode"].as<std::string>();
+    }
+    else if (c.rateManager == "Minstrel")
+    {
+        // ns-3 3.48 MinstrelWifiManager aborts when HT/VHT/HE is supported
+        NS_ABORT_MSG_IF(htCapable,
+                        "network.wifi.rate_manager Minstrel needs network.wifi.standard 80211a or 80211g "
+                        "(use MinstrelHt for 80211n, 80211ac or 80211ax)");
+    }
+    else if (c.rateManager == "MinstrelHt")
+    {
+        NS_ABORT_MSG_IF(!htCapable,
+                        "network.wifi.rate_manager MinstrelHt needs network.wifi.standard 80211n, 80211ac or 80211ax");
+    }
+    else
+    {
+        NS_ABORT_MSG("unsupported network.wifi.rate_manager '" << c.rateManager
+                                                               << "' (supported: ConstantRate, Minstrel, MinstrelHt)");
+    }
+    c.channelNumber = w["channel_number"].as<int>(c.channelNumber);
+    c.channelWidthMhz = w["channel_width_mhz"].as<int>(c.channelWidthMhz);
+    NS_ABORT_MSG_IF(c.channelNumber < 0, "network.wifi.channel_number must be >= 0 (0 = standard default)");
+    NS_ABORT_MSG_IF(c.channelWidthMhz < 0, "network.wifi.channel_width_mhz must be >= 0 (0 = standard default)");
+    c.spatialStreams = w["spatial_streams"].as<int>(c.spatialStreams);
+    NS_ABORT_MSG_IF(c.spatialStreams < 1 || c.spatialStreams > 4,
+                    "network.wifi.spatial_streams must be 1 to 4");
+    NS_ABORT_MSG_IF(c.spatialStreams > 1 && !htCapable,
+                    "network.wifi.spatial_streams > 1 needs network.wifi.standard 80211n, 80211ac or 80211ax");
+    c.shortGi = w["short_guard_interval"].as<bool>(c.shortGi);
+    NS_ABORT_MSG_IF(c.shortGi && !htCapable,
+                    "network.wifi.short_guard_interval true needs network.wifi.standard 80211n, 80211ac or 80211ax");
+    if (auto q = w["mac_queue"])
+    {
+        c.macQueueMaxPackets = q["max_packets"].as<int>(c.macQueueMaxPackets);
+        c.macQueueMaxDelayMs = q["max_delay_ms"].as<double>(c.macQueueMaxDelayMs);
+        NS_ABORT_MSG_IF(q["max_packets"] && c.macQueueMaxPackets < 1, "network.wifi.mac_queue.max_packets must be >= 1");
+        NS_ABORT_MSG_IF(q["max_delay_ms"] && c.macQueueMaxDelayMs <= 0, "network.wifi.mac_queue.max_delay_ms must be > 0");
+    }
     c.errorModel = w["error_rate_model"].as<std::string>(c.errorModel);
-    c.dataMode = w["data_mode"].as<std::string>();
-    c.ctrlMode = w["control_mode"].as<std::string>();
     c.txPowerDbm = w["tx_power_dbm"].as<double>();
     c.retryLimit = (w["retry_limit"] && !w["retry_limit"].IsNull()) ? w["retry_limit"].as<int>() : -1;
 
@@ -153,11 +214,38 @@ LoadConfig(const std::string& path)
 
     for (const auto& l : y["network"]["channel"]["loss"])
     {
-        NS_ABORT_MSG_IF(l["type"].as<std::string>() != "LogDistance",
-                        "only LogDistance loss supported so far");
-        c.loss.push_back({l["exponent"].as<double>(),
-                          l["ref_distance_m"].as<double>(),
-                          l["ref_loss_db"].as<double>()});
+        LossCfg lc;
+        lc.type = l["type"].as<std::string>();
+        auto need = [&](const char* key) {
+            NS_ABORT_MSG_IF(!l[key], "network.channel.loss " << lc.type << " needs " << key);
+            return l[key];
+        };
+        if (lc.type == "LogDistance")
+        {
+            lc.exponent = need("exponent").as<double>();
+            lc.refDistance = need("ref_distance_m").as<double>();
+            lc.refLoss = need("ref_loss_db").as<double>();
+        }
+        else if (lc.type == "CorrelatedShadowing")
+        {
+            lc.sigmaDb = need("sigma_db").as<double>();
+            lc.decorrM = need("decorrelation_m").as<double>();
+            lc.stream = need("stream").as<int64_t>();
+            NS_ABORT_MSG_IF(lc.sigmaDb < 0, "network.channel.loss CorrelatedShadowing sigma_db must be >= 0");
+            NS_ABORT_MSG_IF(lc.decorrM <= 0, "network.channel.loss CorrelatedShadowing decorrelation_m must be > 0");
+            NS_ABORT_MSG_IF(lc.stream < 0, "network.channel.loss CorrelatedShadowing stream must be >= 0");
+        }
+        else if (lc.type == "Nakagami")
+        {
+            lc.m = need("m").as<double>();
+            NS_ABORT_MSG_IF(lc.m < 0.5, "network.channel.loss Nakagami m must be >= 0.5");
+        }
+        else
+        {
+            NS_ABORT_MSG("unsupported network.channel.loss type '"
+                         << lc.type << "' (supported: LogDistance, CorrelatedShadowing, Nakagami)");
+        }
+        c.loss.push_back(lc);
     }
     NS_ABORT_MSG_IF(y["network"]["channel"]["delay"].as<std::string>() != "ConstantSpeed",
                     "only ConstantSpeed delay supported");
@@ -252,6 +340,9 @@ SnifferRx(uint32_t nodeId,
 // ---- propagation loss chain ----
 // Built once here and handed to the channel, so the per-pair signal log below asks the very object ns-3 uses to attenuate
 // frames: any model added to network.channel.loss (once the scenario builds it here) shows up in both.
+// CorrelatedShadowing returns its stored per-pair value when nothing moved, so the log does not disturb it. Nakagami
+// draws a new fading value on every call, so with Nakagami in the chain each logged value is one more independent draw
+// (and consumes that model's random stream), not the value a particular frame saw.
 Ptr<PropagationLossModel>
 BuildLossChain(const Cfg& cfg)
 {
@@ -259,10 +350,30 @@ BuildLossChain(const Cfg& cfg)
     Ptr<PropagationLossModel> prev;
     for (const auto& l : cfg.loss)
     {
-        Ptr<LogDistancePropagationLossModel> m = CreateObject<LogDistancePropagationLossModel>();
-        m->SetAttribute("Exponent", DoubleValue(l.exponent));
-        m->SetAttribute("ReferenceDistance", DoubleValue(l.refDistance));
-        m->SetAttribute("ReferenceLoss", DoubleValue(l.refLoss));
+        Ptr<PropagationLossModel> m;
+        if (l.type == "LogDistance")
+        {
+            m = CreateObject<LogDistancePropagationLossModel>();
+            m->SetAttribute("Exponent", DoubleValue(l.exponent));          // n, dimensionless
+            m->SetAttribute("ReferenceDistance", DoubleValue(l.refDistance)); // m
+            m->SetAttribute("ReferenceLoss", DoubleValue(l.refLoss));      // dB
+        }
+        else if (l.type == "CorrelatedShadowing")
+        {
+            // Zero-mean log-normal shadowing per node pair, AR(1) in travelled distance (correlated-shadowing-loss-model.h)
+            Ptr<CorrelatedShadowingLossModel> cs = CreateObject<CorrelatedShadowingLossModel>();
+            cs->SetAttribute("SigmaDb", DoubleValue(l.sigmaDb));                // dB
+            cs->SetAttribute("DecorrelationDistance", DoubleValue(l.decorrM)); // m
+            cs->AssignStreams(l.stream); // fixed stream: same draws for the same YAML and ns-3 RngRun
+            m = cs;
+        }
+        else // Nakagami: fast fading, power ~ Gamma(m, P/m), redrawn independently for every frame; same m at all distances
+        {
+            m = CreateObject<NakagamiPropagationLossModel>();
+            m->SetAttribute("m0", DoubleValue(l.m)); // d < Distance1 (80 m default)
+            m->SetAttribute("m1", DoubleValue(l.m)); // Distance1 <= d < Distance2 (200 m default)
+            m->SetAttribute("m2", DoubleValue(l.m)); // d >= Distance2
+        }
         if (!first)
         {
             first = m;
@@ -486,6 +597,23 @@ main(int argc, char* argv[])
         Config::SetDefault("ns3::WifiRemoteStationManager::MaxSsrc", UintegerValue(cfg.retryLimit));
         Config::SetDefault("ns3::WifiRemoteStationManager::MaxSlrc", UintegerValue(cfg.retryLimit));
     }
+    // MAC transmit queue (per access category). A full queue drops new frames; a frame older than MaxDelay is dropped
+    // at dequeue. Both bound the extra latency the radio adds under load. Must be set before the devices are created.
+    if (cfg.macQueueMaxPackets > 0)
+    {
+        Config::SetDefault("ns3::WifiMacQueue::MaxSize",
+                           QueueSizeValue(QueueSize(std::to_string(cfg.macQueueMaxPackets) + "p"))); // packets
+    }
+    if (cfg.macQueueMaxDelayMs > 0)
+    {
+        Config::SetDefault("ns3::WifiMacQueue::MaxDelay", TimeValue(MilliSeconds(cfg.macQueueMaxDelayMs))); // ms
+    }
+    // Short (400 ns) guard interval for HT and VHT rates; HE rates (80211ax) use HeConfiguration::GuardInterval instead,
+    // which is left at its default. Only offered when the standard supports HT (checked in LoadConfig).
+    if (cfg.shortGi)
+    {
+        Config::SetDefault("ns3::HtConfiguration::ShortGuardIntervalSupported", BooleanValue(true));
+    }
 
     const uint32_t n = cfg.agents.size();
     NodeContainer ghosts;
@@ -506,19 +634,38 @@ main(int argc, char* argv[])
     phy.Set("CcaEdThreshold", DoubleValue(cfg.ccaEdDbm));
     phy.Set("RxSensitivity", DoubleValue(cfg.rxSensDbm));
     phy.SetPcapDataLinkType(WifiPhyHelper::DLT_IEEE802_11_RADIO);
-    // channel number 0 and width 0 select the standard's default channel in the chosen band
-    if (cfg.standard != "80211a")
+    // WifiPhy::ChannelSettings {channel number, width (MHz), band, primary-20 index}; 0 for number or width selects the
+    // standard's default in the band. Left unset for plain 80211a (the ns-3 default, 5 GHz channel 36, 20 MHz).
+    if (cfg.standard != "80211a" || cfg.channelNumber != 0 || cfg.channelWidthMhz != 0)
     {
-        phy.Set("ChannelSettings", StringValue("{0, 0, BAND_" + cfg.band + ", 0}"));
+        phy.Set("ChannelSettings",
+                StringValue("{" + std::to_string(cfg.channelNumber) + ", " + std::to_string(cfg.channelWidthMhz) +
+                            ", BAND_" + cfg.band + ", 0}"));
+    }
+    // Spatial streams: as many antennas as streams. ns-3 models MIMO without a channel matrix; with an AWGN error model
+    // a frame using fewer streams than receive antennas gets an SNR gain of antennas/streams (InterferenceHelper).
+    if (cfg.spatialStreams != 1)
+    {
+        phy.Set("Antennas", UintegerValue(cfg.spatialStreams));
+        phy.Set("MaxSupportedTxSpatialStreams", UintegerValue(cfg.spatialStreams));
+        phy.Set("MaxSupportedRxSpatialStreams", UintegerValue(cfg.spatialStreams));
     }
 
     WifiHelper wifi;
     wifi.SetStandard(StandardOf(cfg.standard));
-    wifi.SetRemoteStationManager("ns3::ConstantRateWifiManager",
-                                 "DataMode",
-                                 StringValue(cfg.dataMode),
-                                 "ControlMode",
-                                 StringValue(cfg.ctrlMode));
+    if (cfg.rateManager == "ConstantRate")
+    {
+        wifi.SetRemoteStationManager("ns3::ConstantRateWifiManager",
+                                     "DataMode",
+                                     StringValue(cfg.dataMode),
+                                     "ControlMode",
+                                     StringValue(cfg.ctrlMode));
+    }
+    else
+    {
+        // Minstrel (non-HT) or Minstrel-HT: sampling-based rate adaptation with ns-3 3.48 default parameters
+        wifi.SetRemoteStationManager("ns3::" + cfg.rateManager + "WifiManager");
+    }
     phy.SetPreambleDetectionModel("ns3::ThresholdPreambleDetectionModel",
                                   "Threshold",
                                   DoubleValue(cfg.preambleSnrDb),
@@ -640,6 +787,7 @@ main(int argc, char* argv[])
         << "  \"wifi_standard\": \"" << cfg.standard << "\",\n"
         << "  \"wifi_band\": \"" << cfg.band << "\",\n"
         << "  \"wifi_data_mode\": \"" << cfg.dataMode << "\",\n"
+        << "  \"wifi_rate_manager\": \"" << cfg.rateManager << "\",\n"
         << "  \"ns3_max_lag_ms\": " << g_maxLagMs << ",\n"
         << "  \"ns3_mean_lag_ms\": " << (g_lagSamples ? g_sumLagMs / g_lagSamples : 0) << ",\n"
         << "  \"max_lag_limit_ms\": " << cfg.maxLagMs << ",\n"

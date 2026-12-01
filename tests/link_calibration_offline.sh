@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Offline checks of the link-survey library (tools/linksurvey.py): ping-log parsing, RSSI assignment, log-distance fit, decorrelation distance,
-# RSSI bands, calibration/validation split, survey file round trip. Synthetic data only; no Docker, no ROS, no simulator: seconds.
-#   tests/link_calibration_offline.sh
+# RSSI bands, calibration/validation split, survey file round trip, the Python link model's handling of random loss terms.
+# Synthetic data only; no Docker, no ROS, no simulator: seconds. Last, if the native ns-3 scenario binary is built, it is
+# started on three invalid YAML variants and must refuse each one by key name (SKIP when the binary is absent).
+#   tests/link_calibration_offline.sh            (NS3_DIR overrides the ns-3 tree)
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+NS3_DIR="${NS3_DIR:-$HOME/dev/ns-3-build/ns-allinone-3.48/ns-3.48}"
 python3 - "$ROOT" <<'PY'
 import math, os, sys, tempfile
 import numpy as np
@@ -155,5 +158,57 @@ with tempfile.TemporaryDirectory() as td:
         js2 = None
     check("targets CLI: --min-pings passed to targets", js2 is not None and not any(b["scored"] for b in js2["bands"]),
           r2.stderr.strip()[-200:])
+
+# ------------------------------------------------------------------ Python link model
+print("-- link model")
+sys.path.insert(0, root + "/orchestrator")
+import linkmodel as lm
+ld = {"type": "LogDistance", "exponent": 3.6, "ref_distance_m": 1.0, "ref_loss_db": 42.4}
+def lcfg(*loss):
+    return {"network": {"wifi": {"tx_power_dbm": 23.0}, "channel": {"loss": list(loss)}}}
+try:
+    a = lm.rx_power_dbm(lcfg(ld), 10.0)
+    b = lm.rx_power_dbm(lcfg(ld, {"type": "CorrelatedShadowing", "sigma_db": 6.0, "decorrelation_m": 7.36, "stream": 1},
+                             {"type": "Nakagami", "m": 1.5}), 10.0)
+    check("linkmodel ignores zero-mean types", a == b, f"{a} vs {b}")
+except BaseException as e:
+    check("linkmodel ignores zero-mean types", False, repr(e))
+try:
+    lm.rx_power_dbm(lcfg(ld, {"type": "Friis"}), 10.0)
+    check("linkmodel rejects unknown types", False, "no error")
+except SystemExit:
+    check("linkmodel rejects unknown types", True)
+try:
+    sg = lm.shadowing_sigma_db(lcfg(ld, {"type": "CorrelatedShadowing", "sigma_db": 3.0, "decorrelation_m": 5.0, "stream": 1},
+                                    {"type": "CorrelatedShadowing", "sigma_db": 4.0, "decorrelation_m": 5.0, "stream": 2}))
+    s0 = lm.shadowing_sigma_db(lcfg(ld))
+    check("shadowing sigma", abs(sg - 5.0) < 1e-9 and s0 == 0.0, f"{sg}, {s0}")
+except BaseException as e:
+    check("shadowing sigma", False, repr(e))
 sys.exit(0 if ok else 1)
 PY
+fail=$?
+
+# ------------------------------------------------------------------ bad YAML rejected by the ns-3 scenario
+echo "-- ns-3 scenario config checks"
+BIN="$NS3_DIR/build/scratch/wifi_adhoc_tap/ns3.48-wifi_adhoc_tap-optimized"
+if [ ! -x "$BIN" ]; then
+    echo "SKIP  bad YAML rejected  (no binary at $BIN; run ns3/build_ns3.sh)"
+else
+    TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+    # each case: name | sed edit applied to two_agent_wifi.yaml (80211a) | key the abort message must name
+    while IFS='|' read -r name edit key; do
+        sed "$edit" "$ROOT/config/experiments/two_agent_wifi.yaml" > "$TMP/bad.yaml"
+        { timeout 20 "$BIN" --config "$TMP/bad.yaml" --log-dir "$TMP/log" --duration 1 >/dev/null 2>"$TMP/err"; rc=$?; } 2>/dev/null
+        if [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ] && grep -q "$key" "$TMP/err"; then
+            echo "PASS  bad YAML rejected: $name  ($(grep -m1 -o "msg=\"[^\"]*" "$TMP/err" | cut -c6-))"
+        else
+            echo "FAIL  bad YAML rejected: $name  (exit $rc, stderr: $(head -c 300 "$TMP/err" | tr '\n' ' '))"; fail=1
+        fi
+    done <<'CASES'
+MinstrelHt with 80211a|s/rate_manager: ConstantRate/rate_manager: MinstrelHt/|network.wifi.rate_manager
+spatial_streams 2 with 80211a|s/^    mac: adhoc/    mac: adhoc\n    spatial_streams: 2/|network.wifi.spatial_streams
+short_guard_interval with 80211a|s/^    mac: adhoc/    mac: adhoc\n    short_guard_interval: true/|network.wifi.short_guard_interval
+CASES
+fi
+exit $fail

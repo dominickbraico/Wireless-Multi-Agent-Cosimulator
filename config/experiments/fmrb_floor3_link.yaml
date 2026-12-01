@@ -1,0 +1,79 @@
+# Link calibration against a real 802.11n 2.4 GHz survey (FMRB floor 3): two static agents, network only.
+# agent1 stands for the walking cart, agent2 for the fixed node B. Positions are static here; the replay of the walked
+# track is a later step. The channel parameters below are the initial whole-run fit and are replaced by the calibration.
+experiment:
+  name: fmrb_floor3_link
+  duration_s: 900
+  log_dir: logs/${name}_${timestamp}
+time:
+  ns3_sync_mode: BestEffort        # BestEffort | HardLimit
+  ns3_hard_limit_s: 0.1
+  max_lag_ms: 10                   # run flagged invalid above this
+  min_rtf: 0.95
+  rtf_window_s: 5.0                # sliding-mean window for the RTF validity check
+network:
+  backend: ns3                     # network emulator engine (only ns3 exists)
+  technology: wifi                 # radio technology = which ns-3 scenario runs
+  wifi:
+    standard: 80211n
+    band: 2_4GHZ
+    channel_number: 1              # 2412 MHz
+    channel_width_mhz: 20
+    spatial_streams: 2             # 2x2 MIMO, HT MCS 0-15
+    short_guard_interval: true     # 400 ns GI on HT rates
+    mac: adhoc
+    rate_manager: MinstrelHt       # rate adaptation; data_mode / control_mode are not used
+    tx_power_dbm: 23.0
+    error_rate_model: TableBased   # TableBased (ns-3 default for Yans) | Nist
+    retry_limit: null              # null = ns-3 default (7 attempts)
+    phy:                           # receiver parameters; ns-3 defaults
+      rx_noise_figure_db: 7.0
+      preamble_detection_min_rssi_dbm: -82.0   # frames weaker than this are never detected (hard cutoff)
+      preamble_detection_snr_db: 4.0           # ... or with SNR below this
+      cca_ed_threshold_dbm: -62.0
+      rx_sensitivity_dbm: -101.0
+  channel:
+    loss:                          # initial, replaced in Task 9 (whole-run fit of the survey: a = -19.4 dBm at 1 m, n = 3.60)
+      - {type: LogDistance, exponent: 3.60, ref_distance_m: 1.0, ref_loss_db: 42.4}   # 42.4 = tx power - a = 23 - (-19.4)
+      - {type: CorrelatedShadowing, sigma_db: 6.0, decorrelation_m: 7.36, stream: 1}  # decorrelation: whole-run estimate from the survey
+    delay: ConstantSpeed
+  pose:
+    transport: udp
+    listen_addr: 127.0.0.1         # where the ns-3 pose listener binds (mgmt network in Docker)
+    port: 5600
+    rate_hz: 50
+  radio_subnet: 10.10.0.0/24
+  mesh:                            # batman-adv in every agent, as on the surveyed nodes; host needs the batman_adv module
+    routing: batman_adv
+    orig_interval_ms: 1000         # originator message interval (batman-adv's default)
+  radio_firewall:
+    enabled: false                 # network-only link test: no DDS firewall
+    allow_udp_ports: [17900, 18149]
+  mgmt:                            # unemulated management network: simulator <-> agents, never agent <-> agent
+    bridge: br-mgmt
+    subnet: 10.20.0.0/24
+    bridge_ip: 10.20.0.1
+agents:
+  - {name: agent1, radio_ip: 10.10.0.1, mgmt_ip: 10.20.0.11, px4_instance: 0, px4_gz_model: x500_0, spawn_pose: [0, 20, 0.3, 0], tap: tap-a1, bridge: br-a1, initial_position: [0, 20, 1.0], antenna_offset: [0, 0, 0]}
+  - {name: agent2, radio_ip: 10.10.0.2, mgmt_ip: 10.20.0.12, px4_instance: 1, px4_gz_model: x500_1, spawn_pose: [0, 0, 0.3, 0], tap: tap-a2, bridge: br-a2, initial_position: [0, 0, 1.0], antenna_offset: [0, 0, 0]}
+simulator:
+  type: gazebo
+  world: worlds/two_agent_flat.sdf
+  world_name: two_agent_flat       # must equal the <world name> and the .sdf filename
+  pose_topic: pose/info            # under /world/<world_name>/
+  gz_partition: cosim
+  px4_world_name: px4_flat
+calibration:                       # read by the calibration tools; ignored by the run itself
+  survey_dir: logs/link_survey/floor3-one-node-3-trimmed     # extracted survey (gitignored, not in the repository)
+  survey_bag: floor3-one-node-3-trimmed (2026-11-14, SHA-256 1b8d2d40413f80bed06a45cd5e3e4a0221e8038130e44d81aa4948938d2444a9)
+  antenna_height_m: 1.0            # assumption: antenna heights were not recorded during the survey
+  tolerances:                      # fixed 2026-12-01 before any run; do not change after seeing results
+    overall_loss_pp: 5             # overall ping loss within +-5 percentage points
+    band_loss_pp: 15               # per scored RSSI band loss within +-15 percentage points
+    band_rtt_p50_factor: 2         # per scored band RTT p50 of answered pings within a factor of 2
+    band_rtt_p95_factor: 3         # per scored band RTT p95 within a factor of 3
+    fit_a_db: 3                    # RSSI-vs-distance fit: A within 3 dB
+    fit_n: 0.5                     # ... n within 0.5
+    fit_sigma_db: 2                # ... residual sigma within 2 dB
+    min_band_pings: 50             # a band is scored with >= 50 pings in the measured half
+    min_band_answered: 10          # its RTT criteria are scored with >= 10 answered pings in the measured band
