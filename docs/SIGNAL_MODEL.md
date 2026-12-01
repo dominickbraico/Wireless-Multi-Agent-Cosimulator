@@ -178,13 +178,14 @@ at 4.4 m. Agents 8 m to 32 m apart therefore appear yellow to orange-red.
 
 ## Usage
 
-Print the noise floor and the predicted range:
+Print the noise floor and the predicted range (`ConstantRate` configurations only; the script refuses others):
 
 ```bash
 python3 tools/link_budget.py config/experiments/five_agent_wifi.yaml
 ```
 
-Check `pair_rssi.csv` against the equation and against the signal the receivers measure:
+Check `pair_rssi.csv` against the equation and against the signal the receivers measure. With `CorrelatedShadowing`
+the check accepts a deviation from the equation of up to 4 sigma:
 
 ```bash
 tests/containers_static_link.sh

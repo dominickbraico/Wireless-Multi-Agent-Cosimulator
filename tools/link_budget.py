@@ -34,6 +34,8 @@ def noise_dbm(nf_db=NOISE_FIGURE_DB):
 
 def load_per(cfg, binary):
     w = cfg["network"]["wifi"]
+    if w.get("rate_manager", "ConstantRate") != "ConstantRate" or "data_mode" not in w:
+        raise SystemExit("link_budget.py supports ConstantRate (802.11a) configs only")
     out = subprocess.run([binary, w["data_mode"], w["control_mode"], str(DATA_BYTES), str(ACK_BYTES),
                           w.get("error_rate_model", "TableBased")],
                          capture_output=True, text=True, check=True).stdout

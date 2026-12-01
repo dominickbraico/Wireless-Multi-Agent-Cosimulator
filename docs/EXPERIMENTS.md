@@ -52,7 +52,7 @@ tests/containers_static_link.sh
 | `tests/distance_sweep.sh` | Native | Moves one agent from 1 m to 200 m and back under traffic; plots RSSI, loss and latency |
 | `tests/two_vehicles_fly.sh` | Native | Two PX4 vehicles each fly a square on the local domain |
 | `tests/leader_follower_fly.sh` | Native | Leader-follower flight with every agent in the YAML |
-| `tests/containers_static_link.sh` | Docker | Ping, UDP, isolation, pcap, lag, and that ns-3 runs the configured Wi-Fi standard |
+| `tests/containers_static_link.sh` | Docker | Ping, UDP, isolation, pcap, lag, the pair signal log, and that ns-3 runs the configured Wi-Fi standard and rate manager |
 | `tests/containers_leader_follower.sh` | Docker | The leader-follower flight with the same analysis and criteria |
 | `tests/containers_rover.sh` | Docker | Two rovers each drive a square |
 | `tests/mesh_plan.sh` | Offline | The mesh-dropout flight plans, both modes, 40 seeds each |
@@ -64,6 +64,12 @@ tests/containers_static_link.sh
 | `tests/px4_mavlink_link.sh` and four more | Docker | Isaac Sim stages A to F, below |
 
 - `tests/static_link.sh` also checks the ns-3 lag and that the pcap holds 802.11 frames.
+- `tests/containers_static_link.sh` requires `pair_rssi.csv` to equal the signal the receivers measured, and to equal the
+  YAML log-distance formula within 0.01 dB. Changed 2026-12-01: when the loss chain contains `CorrelatedShadowing`, the
+  logged value must lie within 4 sigma of the formula instead (sigma from `linkmodel.shadowing_sigma_db`), because it is
+  the mean plus one shadowing draw. Configurations without shadowing keep the 0.01 dB criterion.
+- `tests/containers_static_link.sh` compares the standard, the rate manager and, for `ConstantRate`, the data mode with
+  `summary.json`. Rate-adapting configurations have no data mode (added 2026-12-01 with `rate_manager: MinstrelHt`).
 - `tests/distance_sweep.sh` takes about 3 minutes and compares against the prediction of `tools/link_budget.py`, which
   uses ns-3's table-based error model.
 - All tests except the leader-follower flights and the mesh-dropout flight address `agent1` and `agent2` by name. A
