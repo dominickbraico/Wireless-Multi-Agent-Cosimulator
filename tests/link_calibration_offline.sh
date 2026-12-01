@@ -218,6 +218,82 @@ try:
     check("replay: log rows == datagrams", len(rows) == len(msgs), f"{len(rows)} vs {len(msgs)}")
 except BaseException as e:
     check("replay sends the track", False, repr(e))
+
+# ------------------------------------------------------------------ comparison and simulated-run conversion
+print("-- compare")
+tol = {"overall_loss_pp": 5, "band_loss_pp": 15, "band_rtt_p50_factor": 2, "band_rtt_p95_factor": 3, "fit_a_db": 3,
+       "fit_n": 0.5, "fit_sigma_db": 2, "min_band_pings": 50, "min_band_answered": 10}
+def csurvey(loss_a=0, loss_b=30, rssi_b=-72.0):
+    pl = [{"t_s": float(t), "x_m": float(dd), "y_m": 0.0, "dist_m": float(dd), "rssi_dbm": -40.0 - 3.0 * dd + (t % 2)}
+          for t, dd in ((1, 2), (2, 5), (3, 9), (4, 20), (5, 30))]
+    pg = mk(100, loss_a, -62) + mk(100, loss_b, rssi_b)
+    return {"track": [], "polls": pl, "pings": pg, "meta": {"duration_s": 10.0}}
+def ctargets(sv):
+    return ls.targets(sv, min_pings=tol["min_band_pings"], min_answered=tol["min_band_answered"])
+def failed(res):
+    return [c["name"] for c in res["checks"] if not c["passed"]]
+m = ctargets(csurvey())
+s = ctargets(csurvey()); s["max_lag_ms"] = 0.0
+res = ls.compare(m, s, tol, 10.0)
+check("identical surveys pass", res["valid"] and res["passed"] and not failed(res) and ls.score(m, s) == 0.0,
+      f"failed={failed(res)} score={ls.score(m, s)}")
+s = ctargets(csurvey(loss_b=50)); s["max_lag_ms"] = 0.0
+res = ls.compare(m, s, tol, 10.0)
+check("loss off by 20 pp fails", not res["passed"] and "band -75: loss" in failed(res) and "band -65: loss" not in failed(res),
+      str(failed(res)))
+check("score counts the loss difference", abs(ls.score(m, s) - 10.0) < 1e-9, str(ls.score(m, s)))
+s = ctargets(csurvey(rssi_b=-82.0)); s["max_lag_ms"] = 0.0     # band -75 absent from the simulation
+res = ls.compare(m, s, tol, 10.0)
+check("missing simulated band fails", not res["passed"] and "band -75: no simulated pings" in failed(res), str(failed(res)))
+check("missing simulated band scores 100 pp", ls.score(m, s) >= 50.0, str(ls.score(m, s)))
+s = ctargets(csurvey()); s["max_lag_ms"] = 50.0
+res = ls.compare(m, s, tol, 10.0)
+check("lagging run is invalid", not res["valid"] and not res["passed"], f"valid={res['valid']} passed={res['passed']}")
+
+print("-- simulated run conversion")
+try:
+    d = tempfile.mkdtemp()
+    W = 1_700_000_000.0
+    rows = [(W + 0.02 * i, 0.0, 0.0, 0.0) for i in range(50)]                 # 1 s hold at --from 0
+    rows += [(W + 1.0 + 0.02 * j, 0.02 * j, 0.02 * j, 0.0) for j in range(1, 501)]   # 10 s of play, x = t_track
+    with open(d + "/replay_log.csv", "w") as f:
+        f.write("t_wall,t_track,x_m,y_m\n")
+        for tw, tt_, x, y in rows:
+            f.write(f"{tw:.6f},{tt_:.6f},{x:.6f},{y:.6f}\n")
+    os.makedirs(d + "/ns3")
+    with open(d + "/ns3/rssi.csv", "w") as f:
+        f.write("t_s,rx_node,signal_dbm,noise_dbm,bytes,mode,t_wall_s\n")
+        for k in range(0, 130):
+            tw = W + 0.1 * k
+            f.write(f"{0.1 * k:.1f},0,{-40 - (tw - W - 1.0):.3f},-95,100,OfdmRate6Mbps,{tw:.6f}\n")
+            f.write(f"{0.1 * k:.1f},1,-20,-95,100,OfdmRate6Mbps,{tw:.6f}\n")      # other rx node: must be ignored
+    with open(d + "/ns3/lag.csv", "w") as f:
+        f.write("t_s,lag_ms\n0,1.5\n5,7.25\n10,3.0\n")
+    with open(d + "/ping.txt", "w") as f:
+        for i in range(55):
+            send = W + 1.0 + 0.02 + 0.18 * i            # first ping at the first playing row; the last is still inside the play
+            if i % 10 == 0 and i > 0:
+                f.write(f"[{send + 0.2:.6f}] no answer yet for icmp_seq={i}\n")
+            else:
+                f.write(f"[{send + 0.004:.6f}] 64 bytes from 10.10.0.2: icmp_seq={i} ttl=64 time=4.00 ms\n")
+    out = d + "/survey"
+    r = subprocess.run([sys.executable, root + "/tools/link_sim_survey.py", d, "--ns3-log", d + "/ns3", "--rx-node", "0",
+                        "--out", out], capture_output=True, text=True)
+    check("sim survey: tool runs", r.returncode == 0, r.stderr.strip()[-300:])
+    sv = ls.load_survey(out)
+    check("sim survey: kind, lag", sv["meta"]["kind"] == "simulated" and sv["meta"]["max_lag_ms"] == 7.25, str(sv["meta"]))
+    check("sim survey: window drops the hold", abs(sv["meta"]["duration_s"] - 9.98) < 0.01 and sv["track"][0]["t_s"] == 0.0,
+          str(sv["meta"]["duration_s"]))
+    check("sim survey: 10 polls", len(sv["polls"]) == 10, str(len(sv["polls"])))
+    check("sim survey: 55 pings, 5 lost", len(sv["pings"]) == 55 and sum(p["lost"] for p in sv["pings"]) == 5,
+          f"{len(sv['pings'])} pings")
+    near = min(sv["pings"], key=lambda p: abs(p["t_s"] - (5.0 - 0.02)))
+    check("sim survey: ping at 5 s has x ~ 5 m and RSSI -45", abs(near["x_m"] - 5.0) < 0.15 and near["rssi_dbm"] is not None
+          and abs(near["rssi_dbm"] + 45.0) < 1.0, str(near))
+    check("sim survey: poll rssi is the rx_node row", all(p["rssi_dbm"] < -40 for p in sv["polls"]),
+          str([p["rssi_dbm"] for p in sv["polls"]]))
+except BaseException as e:
+    check("sim run conversion", False, repr(e))
 sys.exit(0 if ok else 1)
 PY
 fail=$?

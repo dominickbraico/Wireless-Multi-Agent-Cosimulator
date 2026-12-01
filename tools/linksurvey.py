@@ -186,3 +186,67 @@ def targets(survey, min_pings=50, min_answered=10):
             "overall": {"pings": len(pings), "lost": lost, "loss_pct": 100.0 * lost / len(pings) if pings else None,
                         "rtt_p50_ms": _pct(rtts, 50), "rtt_p95_ms": _pct(rtts, 95)},
             "duration_s": survey["meta"].get("duration_s")}
+
+
+def _check(name, measured, simulated, limit, passed):
+    return {"name": name, "measured": measured, "simulated": simulated, "limit": limit, "passed": bool(passed)}
+
+
+def _ratio_ok(meas, sim, factor):
+    return meas is not None and sim is not None and meas > 0 and sim > 0 and 1.0 / factor <= sim / meas <= factor
+
+
+def compare(measured, simulated, tol, max_lag_ms):
+    """Measured vs simulated targets (both from targets(), with the same min_pings/min_answered) against the fixed tolerances.
+    max_lag_ms is the run-validity limit (time.max_lag_ms); the observed lag is simulated["max_lag_ms"] (from the
+    simulated survey.json). A run with no recorded lag is invalid, not assumed fine. Ratio limits are symmetric:
+    1/factor <= sim/meas <= factor. Only bands scored on the measured side are checked; an RTT check needs the measured
+    band to be rtt_scored and fails if the simulated band has no answered pings."""
+    checks = []
+    mo, so = measured["overall"], simulated["overall"]
+    checks.append(_check("overall loss", mo["loss_pct"], so["loss_pct"], tol["overall_loss_pp"],
+                         mo["loss_pct"] is not None and so["loss_pct"] is not None
+                         and abs(so["loss_pct"] - mo["loss_pct"]) <= tol["overall_loss_pp"]))
+    sim_bands = {b["bin_dbm"]: b for b in simulated["bands"]}
+    for mb in measured["bands"]:
+        if not mb["scored"]:
+            continue
+        b = mb["bin_dbm"]
+        sb = sim_bands.get(b)
+        if sb is None or sb["pings"] == 0:
+            checks.append(_check(f"band {b}: no simulated pings", mb["pings"], 0, None, False))
+            continue
+        checks.append(_check(f"band {b}: loss", mb["loss_pct"], sb["loss_pct"], tol["band_loss_pp"],
+                             abs(sb["loss_pct"] - mb["loss_pct"]) <= tol["band_loss_pp"]))
+        if mb["rtt_scored"]:
+            for key, fkey in (("rtt_p50_ms", "band_rtt_p50_factor"), ("rtt_p95_ms", "band_rtt_p95_factor")):
+                checks.append(_check(f"band {b}: {key[:-3].replace('_', ' ')}", mb[key], sb[key], tol[fkey],
+                                     _ratio_ok(mb[key], sb[key], tol[fkey])))
+    mf, sf = measured["fit"], simulated["fit"]
+    for name, key, tkey in (("fit a", "a_dbm", "fit_a_db"), ("fit n", "n", "fit_n"), ("fit sigma", "sigma_db", "fit_sigma_db")):
+        checks.append(_check(name, mf[key], sf[key], tol[tkey], abs(sf[key] - mf[key]) <= tol[tkey]))
+    lag = simulated.get("max_lag_ms")
+    valid = lag is not None and lag <= max_lag_ms
+    return {"checks": checks, "valid": bool(valid), "observed_lag_ms": lag, "lag_limit_ms": max_lag_ms,
+            "passed": bool(valid and all(c["passed"] for c in checks))}
+
+
+def score(measured, simulated):
+    """Single calibration objective (lower is better): mean |loss difference| in percentage points over the measured scored
+    bands (a band missing from the simulation counts as 100 pp), plus the mean |ln(sim/meas)| over the RTT p50 and p95 pairs
+    of the rtt_scored bands present in the simulation (0 if there are none)."""
+    sim_bands = {b["bin_dbm"]: b for b in simulated["bands"]}
+    loss, rtt = [], []
+    for mb in measured["bands"]:
+        if not mb["scored"]:
+            continue
+        sb = sim_bands.get(mb["bin_dbm"])
+        if sb is None or sb["pings"] == 0:
+            loss.append(100.0)
+            continue
+        loss.append(abs(sb["loss_pct"] - mb["loss_pct"]))
+        if mb["rtt_scored"]:
+            for k in ("rtt_p50_ms", "rtt_p95_ms"):
+                if mb[k] and sb[k]:
+                    rtt.append(abs(math.log(sb[k] / mb[k])))
+    return (sum(loss) / len(loss) if loss else 0.0) + (sum(rtt) / len(rtt) if rtt else 0.0)
