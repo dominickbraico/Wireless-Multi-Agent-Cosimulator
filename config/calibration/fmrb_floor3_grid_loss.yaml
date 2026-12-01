@@ -1,0 +1,8 @@
+# Stage 3 loss sweep for config/experiments/fmrb_floor3_link.yaml (docs/LINK_CALIBRATION.md), calibration half only.
+# Chosen from the stage-2 run (logs/calib_stage2_delay): simulated loss below -70 dBm far lower than measured, with a gradual
+# measured rise from -70 to -85 dBm. The noise figure lowers SNR at every signal level (gradual effect), so it gets the widest
+# range; the preamble-detection RSSI floor (a hard cutoff) stays at its default. retry_limit stays at the ns-3 default here.
+# 4 x 2 x 2 = 16 combinations, plus the confirmation round (3 x 2).
+network.wifi.phy.rx_noise_figure_db: [7.0, 11.0, 15.0, 19.0]
+network.wifi.phy.preamble_detection_snr_db: [4.0, 8.0]
+network.wifi.error_rate_model: [TableBased, Nist]
