@@ -185,6 +185,39 @@ try:
     check("shadowing sigma", abs(sg - 5.0) < 1e-9 and s0 == 0.0, f"{sg}, {s0}")
 except BaseException as e:
     check("shadowing sigma", False, repr(e))
+
+# ------------------------------------------------------------------ pose replay
+print("-- pose replay")
+import json, socket, subprocess, time
+try:
+    d = tempfile.mkdtemp()
+    with open(d + "/track.csv", "w") as f:
+        f.write("t_s,x_m,y_m\n0,0,0\n1,10,0\n2,10,10\n")
+    srv = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    srv.bind(("127.0.0.1", 0)); srv.settimeout(1.0)
+    port = srv.getsockname()[1]
+    p = subprocess.Popen([sys.executable, root + "/tools/replay_pose_feed.py", "--track", d + "/track.csv",
+                          "--addr", "127.0.0.1", "--port", str(port), "--from", "0", "--to", "2", "--hold", "0.5",
+                          "--rate", "50", "--log", d + "/replay_log.csv"])
+    msgs = []
+    while True:
+        try:
+            msgs.append(json.loads(srv.recv(65536)))
+        except socket.timeout:
+            if p.poll() is not None:
+                break
+    p.wait()
+    rows = open(d + "/replay_log.csv").read().strip().splitlines()[1:] if os.path.exists(d + "/replay_log.csv") else []
+    tt = [float(r.split(",")[1]) for r in rows]
+    check("replay sends the track: count", len(msgs) >= 110, str(len(msgs)))
+    check("replay: both agents", msgs and all(set(m["agents"]) == {"agent1", "agent2"} and m["agents"]["agent2"][:2] == [0, 0] for m in msgs))
+    m0 = msgs[0]["agents"]["agent1"]
+    check("replay: first position is track at --from", abs(m0[0]) < 1e-6 and abs(m0[1]) < 1e-6 and m0[2] == 1.0, str(m0))
+    check("replay: t_track monotonic", all(b >= a for a, b in zip(tt, tt[1:])) and len(tt) > 0)
+    check("replay: last t_track within 0.05 s of --to", tt and abs(tt[-1] - 2.0) < 0.05, str(tt[-1:] ))
+    check("replay: log rows == datagrams", len(rows) == len(msgs), f"{len(rows)} vs {len(msgs)}")
+except BaseException as e:
+    check("replay sends the track", False, repr(e))
 sys.exit(0 if ok else 1)
 PY
 fail=$?
