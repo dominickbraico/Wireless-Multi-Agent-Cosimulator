@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Offline checks of the link-survey library (tools/linksurvey.py): ping-log parsing, RSSI assignment, log-distance fit, decorrelation distance,
 # RSSI bands, calibration/validation split, survey file round trip, the Python link model's handling of random loss terms.
+# compare_link.py with a config stored outside config/experiments (relative survey_dir resolves against the repo).
 # Synthetic data only; no Docker, no ROS, no simulator: seconds. Last, if the native ns-3 scenario binary is built, it is
 # started on three invalid YAML variants and must refuse each one by key name (SKIP when the binary is absent).
 #   tests/link_calibration_offline.sh            (NS3_DIR overrides the ns-3 tree)
@@ -249,6 +250,28 @@ check("missing simulated band scores 100 pp", ls.score(m, s) >= 50.0, str(ls.sco
 s = ctargets(csurvey()); s["max_lag_ms"] = 50.0
 res = ls.compare(m, s, tol, 10.0)
 check("lagging run is invalid", not res["valid"] and not res["passed"], f"valid={res['valid']} passed={res['passed']}")
+# compare_link resolves a relative calibration.survey_dir against the repository, wherever the config is stored (runs
+# copy their config into logs/). The survey sits under logs/ (gitignored); the config in an unrelated temp directory.
+import shutil
+try:
+    os.makedirs(root + "/logs", exist_ok=True)
+    sdir = tempfile.mkdtemp(prefix="compare_link_check_", dir=root + "/logs")
+    cdir = tempfile.mkdtemp()
+    sv = csurvey(); sv["meta"] = {"kind": "measured", "duration_s": 100.0, "max_lag_ms": 0.0}   # every row in the calib half
+    for i, pg in enumerate(sv["pings"]):
+        pg.update(seq=i, t_s=0.1 * i, x_m=2.0, y_m=0.0, dist_m=2.0)
+    ls.write_survey(sdir + "/meas", sv)
+    ls.write_survey(sdir + "/sim", sv)
+    with open(cdir + "/cfg.yaml", "w") as f:
+        json.dump({"time": {"max_lag_ms": 10}, "calibration": {"survey_dir": os.path.relpath(sdir + "/meas", root),
+                                                               "tolerances": tol}}, f)      # JSON is valid YAML
+    r = subprocess.run([sys.executable, root + "/tools/compare_link.py", "--config", cdir + "/cfg.yaml", "--half", "calib",
+                        "--sim", sdir + "/sim", "--out", cdir + "/out"], capture_output=True, text=True)
+    check("compare_link with a config outside config/experiments", r.returncode == 0 and "score 0.000" in r.stdout,
+          (r.stdout + r.stderr).strip()[-300:])
+    shutil.rmtree(sdir); shutil.rmtree(cdir)
+except BaseException as e:
+    check("compare_link with a config outside config/experiments", False, repr(e))
 
 print("-- simulated run conversion")
 try:

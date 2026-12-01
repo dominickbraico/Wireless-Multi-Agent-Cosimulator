@@ -3,8 +3,8 @@
 
     compare_link.py --config YAML --half calib|valid --sim SURVEY_DIR --out DIR
 
-The measured survey is calibration.survey_dir, cut to --half (tools/linksurvey.split). Targets for both sides use the
-same min_band_pings / min_band_answered. Run validity: the simulated survey.json "max_lag_ms" must be <= time.max_lag_ms.
+The measured survey is calibration.survey_dir (a relative path is relative to the repository root), cut to --half
+(tools/linksurvey.split). Targets for both sides use the same min_band_pings / min_band_answered. Run validity: the simulated survey.json "max_lag_ms" must be <= time.max_lag_ms.
 Prints PASS/FAIL per check and `score X`; writes compare.json and compare.png; exit 0 only if every check passed.
 Never use --half valid to tune: the validation half is for one final comparison.
 """
@@ -37,7 +37,9 @@ def main():
     cal = cfg["calibration"]
     tol = cal["tolerances"]
     limit = float(cfg["time"]["max_lag_ms"])
-    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(a.config))))   # repo root: config/experiments/X.yaml
+    # Relative survey_dir is relative to the repository (parent of tools/), not to the config: run directories under
+    # logs/ hold copies of the config.
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     sdir = cal["survey_dir"] if os.path.isabs(cal["survey_dir"]) else os.path.join(root, cal["survey_dir"])
     kw = {"min_pings": tol["min_band_pings"], "min_answered": tol["min_band_answered"]}
     meas_sv = ls.split(ls.load_survey(sdir), a.half)
