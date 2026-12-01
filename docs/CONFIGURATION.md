@@ -278,7 +278,7 @@ calibration:
 
 | Key | Unit | Meaning |
 |---|---|---|
-| `survey_dir` | | Extracted survey directory. It lies under `logs/` and is not part of the repository |
+| `survey_dir` | | Extracted survey directory; a relative path is relative to the repository root. It lies under `logs/` and is not part of the repository |
 | `survey_bag` | | Name, date and SHA-256 of the recording the survey was extracted from |
 | `antenna_height_m` | m | Antenna height of both nodes. An assumption: the survey did not record heights |
 | `tolerances.overall_loss_pp` | percentage points | Overall ping loss must agree within this |

@@ -11,6 +11,7 @@ configuration and command. All results are single runs on one machine unless sta
 - [Rover drive test](#rover-drive-test)
 - [Custom controller](#custom-controller)
 - [batman-adv mesh](#batman-adv-mesh)
+- [Link calibration](#link-calibration)
 - [Isaac Sim stages](#isaac-sim-stages)
 - [Demo with the Gazebo GUI](#demo-with-the-gazebo-gui)
 - [Reference results](#reference-results)
@@ -61,6 +62,8 @@ tests/containers_static_link.sh
 | `tests/containers_custom_template.sh` | Docker | The custom scenario with the template controller |
 | `tests/containers_batman_static.sh` | Docker | batman-adv relays between two agents out of range of each other (network only) |
 | `tests/containers_batman_transition.sh` | Docker | batman-adv reroutes while a drone flies out of range and back |
+| `tests/link_calibration_offline.sh` | Offline | The link-survey library, the calibration tools and the ns-3 checks of the calibration keys, on synthetic data |
+| `tests/containers_link_calibration.sh` | Docker | A replay of the surveyed walk with pings over batman-adv, compared with the measured survey (network only) |
 | `tests/px4_mavlink_link.sh` and four more | Docker | Isaac Sim stages A to F, below |
 
 - `tests/static_link.sh` also checks the ns-3 lag and that the pcap holds 802.11 frames.
@@ -318,6 +321,49 @@ Observations, not tested explanations:
   interval.
 - At each switch from direct to relayed, the pings stopped for 4.8 s to 6.2 s, while batman-adv waited for the direct
   route's quality to decay. A shorter `orig_interval_ms` should shorten this; it was not tested.
+
+## Link calibration
+
+The emulated link is compared with a measured 802.11n survey. [LINK_CALIBRATION.md](LINK_CALIBRATION.md) describes the
+data, the metrics and the procedure. The test needs the extracted survey under `logs/` and the `batman_adv` kernel
+module on the host. Run the calibration half (the default) or, once, the validation half:
+
+```bash
+tests/containers_link_calibration.sh --half calib
+tests/containers_link_calibration.sh --half valid
+```
+
+The default configuration is `config/experiments/fmrb_floor3_link.yaml`. The script replays one half of the walk into
+ns-3, pings agent2 from agent1 at 5 Hz for the whole window, and runs `tools/compare_link.py`. It prints one PASS or
+FAIL line per check and a `score` line, and exits 0 only if every check passes.
+
+Pass criteria, fixed on 2026-12-01 before any calibration or validation run:
+
+| Criterion | Pass if |
+|---|---|
+| Overall ping loss | within ±5 percentage points of the survey |
+| Per scored band loss | within ±15 percentage points |
+| Per scored band RTT p50 of answered pings | within a factor of 2 |
+| Per scored band RTT p95 | within a factor of 3 |
+| RSSI vs distance | fitted A within 3 dB, n within 0.5, residual σ within 2 dB |
+| Run validity | ns-3 lag ≤ `time.max_lag_ms` throughout |
+
+Scoring rules:
+
+- RSSI bands are 5 dB wide, with lower edge `floor(rssi / 5) * 5` dBm. A ping's RSSI is the most recent RSSI sample at
+  or before its send time.
+- A band is scored when the measured half has at least 50 pings in it. Its RTT criteria are scored when the measured
+  band has at least 10 answered pings. A scored band with no simulated pings fails; an RTT criterion fails when the
+  simulated band has no answered pings.
+- A ping is lost only if no RTT is ever logged for its sequence number. Late replies count as answered.
+- A factor limit is symmetric: `1 / factor <= simulated / measured <= factor`.
+- Run validity uses the maximum ns-3 lag over the whole `lag.csv` of the run, including startup and the 30 s hold
+  before the window.
+- Before the window, agent1 must reach agent2 within 25 s, or the run stops with `FAIL  no route before the window`.
+
+Split: the calibration half is the first half of the walk by time (`t_s < duration_s / 2`), the validation half the
+rest. Settings are tuned on the calibration half only. The validation half is run once with the chosen settings. The
+criteria, the split and the scoring rules do not change after results are seen.
 
 ## Isaac Sim stages
 
