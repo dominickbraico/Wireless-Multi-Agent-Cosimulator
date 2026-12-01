@@ -33,15 +33,16 @@ network:
       cca_ed_threshold_dbm: -62.0
       rx_sensitivity_dbm: -101.0
   channel:
-    loss:                          # initial, replaced in Task 9 (whole-run fit of the survey: a = -19.4 dBm at 1 m, n = 3.60)
-      - {type: LogDistance, exponent: 3.60, ref_distance_m: 1.0, ref_loss_db: 42.4}   # 42.4 = tx power - a = 23 - (-19.4)
-      - {type: CorrelatedShadowing, sigma_db: 6.0, decorrelation_m: 7.36, stream: 1}  # decorrelation: whole-run estimate from the survey
+    loss:                          # calibration-half fit: python3 tools/link_targets.py logs/link_survey/floor3-one-node-3-trimmed --half calib (2026-12-01): a = -18.13 dBm at 1 m, n = 3.685, sigma 6.05 dB, 293 polls
+      - {type: LogDistance, exponent: 3.685, ref_distance_m: 1.0, ref_loss_db: 41.13}   # 41.13 = tx power - a = 23 - (-18.13)
+      - {type: CorrelatedShadowing, sigma_db: 6.05, decorrelation_m: 6.82, stream: 1}   # sigma and decorrelation distance: same calibration-half fit
     delay: ConstantSpeed
   pose:
     transport: udp
     listen_addr: 127.0.0.1         # where the ns-3 pose listener binds (mgmt network in Docker)
     port: 5600
     rate_hz: 50
+  processing_delay_ms: 1.4         # fitted 2026-12-01 on the calibration half: (median measured RTT p50 4.10 ms - median simulated 1.26 ms) / 2 over bands -65..-40 dBm (lossless); simulated from run logs/calib_stage2_fit (delay 0); confirmed by run logs/calib_stage2_delay (strong-band p50 checks all PASS, score 13.20). Stand-in for router CPU, driver and wired-hop time (docs/LINK_CALIBRATION.md)
   radio_subnet: 10.10.0.0/24
   mesh:                            # batman-adv in every agent, as on the surveyed nodes; host needs the batman_adv module
     routing: batman_adv
