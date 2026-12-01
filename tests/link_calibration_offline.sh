@@ -122,5 +122,38 @@ try:
 except ValueError as e:
     msg = str(e)
 check("fit rejects too few polls", msg == "fit_log_distance needs at least 3 polls at or beyond min_dist_m, got 2", str(msg))
+
+# ------------------------------------------------------------------ targets CLI
+print("-- targets CLI")
+import json, subprocess
+cli = root + "/tools/link_targets.py"
+# 100 s walk: calib (t < 50 s) holds 83 pings (seq 0..82) and 4 polls at >= 1 m; valid holds the rest.
+tsv = {"track": [{"t_s": float(i), "x_m": float(i), "y_m": 0.0} for i in range(0, 100, 5)],
+       "polls": [{"t_s": t, "x_m": dd, "y_m": 0.0, "dist_m": dd, "rssi_dbm": -40.0 - 3.0 * dd}
+                 for t, dd in ((5.0, 2.0), (15.0, 5.0), (25.0, 9.0), (35.0, 20.0), (70.0, 30.0))],
+       "pings": [{"seq": i, "t_s": 0.5 + 0.6 * i, "x_m": 2.0, "y_m": 0.0, "dist_m": 2.0, "lost": int(i % 10 == 0),
+                  "rtt_ms": None if i % 10 == 0 else 3.0 + i % 4, "rssi_dbm": -62.0 if i < 60 else -80.0} for i in range(100)],
+       "meta": {"kind": "measured", "duration_s": 100.0}}
+with tempfile.TemporaryDirectory() as td:
+    sd = os.path.join(td, "s")
+    ls.write_survey(sd, tsv)
+    def run_cli(*extra):
+        return subprocess.run([sys.executable, cli, sd, *extra], capture_output=True, text=True)
+    r = run_cli("--half", "calib")
+    try:
+        js = json.loads(r.stdout)
+    except ValueError:
+        js = None
+    need = {"fit", "decorrelation_m", "bands", "overall", "duration_s", "half"}
+    check("targets CLI: keys and half", r.returncode == 0 and js is not None and need <= set(js) and js["half"] == "calib",
+          r.stderr.strip()[-200:])
+    check("targets CLI: calib half only", js is not None and js["overall"]["pings"] == 83, str(js and js["overall"]))
+    r2 = run_cli("--half", "calib", "--min-pings", "1000")
+    try:
+        js2 = json.loads(r2.stdout)
+    except ValueError:
+        js2 = None
+    check("targets CLI: --min-pings passed to targets", js2 is not None and not any(b["scored"] for b in js2["bands"]),
+          r2.stderr.strip()[-200:])
 sys.exit(0 if ok else 1)
 PY
