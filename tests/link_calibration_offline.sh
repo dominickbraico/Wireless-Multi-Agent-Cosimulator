@@ -75,7 +75,7 @@ check("bands: scored", by[-65]["scored"] and by[-75]["scored"] and not by[-90]["
 check("bands: empty answered gives None rtt", all(by[-90][k] is None for k in ("rtt_p50_ms", "rtt_p90_ms", "rtt_p95_ms")) and not by[-90]["rtt_scored"])
 check("bands: sorted by bin", [b["bin_dbm"] for b in t] == sorted(by))
 check("bands: rtt percentiles", by[-65]["rtt_p50_ms"] == float(np.percentile([2.0 + i % 5 for i in range(100)], 50)) and by[-65]["rtt_scored"])
-tt = ls.targets({"track": [], "polls": [], "pings": mk(100, 0, -62), "meta": {"duration_s": 10.0}}, min_pings=200)
+tt = ls.targets({"track": [], "polls": [{"t_s": float(d), "x_m": float(d), "y_m": 0.0, "dist_m": float(d), "rssi_dbm": -40.0 - 3.0 * d} for d in (2, 5, 9)], "pings": mk(100, 0, -62), "meta": {"duration_s": 10.0}}, min_pings=200)
 check("targets: min_pings passed to band_table", not tt["bands"][0]["scored"])
 
 # ------------------------------------------------------------------ split
@@ -98,5 +98,29 @@ with tempfile.TemporaryDirectory() as td:
     ls.write_survey(p, sv)
     back = ls.load_survey(p)
 check("survey round trip", back == sv, "" if back == sv else str(back))
+# numpy floats (numpy >= 2 reprs them as np.float64(...)) must still write parseable cells. F mimics that repr so the
+# check also bites on numpy 1.x.
+class F(np.float64):
+    def __repr__(self):
+        return "np.float64(%s)" % float.__repr__(self)
+with tempfile.TemporaryDirectory() as td:
+    p = os.path.join(td, "s")
+    nsv = {"track": [{"t_s": F(0.5), "x_m": np.float64(1.5), "y_m": F(-2.0)}], "polls": [], "pings": [],
+           "meta": {"duration_s": 1.0}}
+    ls.write_survey(p, nsv)
+    try:
+        nb = ls.load_survey(p)
+        good = nb["track"] == [{"t_s": 0.5, "x_m": 1.5, "y_m": -2.0}]
+    except ValueError as e:
+        good = False
+check("survey round trip with numpy floats", good)
+
+# ------------------------------------------------------------------ fit with too few polls
+try:
+    ls.fit_log_distance([{"dist_m": 2.0, "rssi_dbm": -50.0}, {"dist_m": 5.0, "rssi_dbm": -60.0}, {"dist_m": 0.5, "rssi_dbm": -40.0}])
+    msg = None
+except ValueError as e:
+    msg = str(e)
+check("fit rejects too few polls", msg == "fit_log_distance needs at least 3 polls at or beyond min_dist_m, got 2", str(msg))
 sys.exit(0 if ok else 1)
 PY

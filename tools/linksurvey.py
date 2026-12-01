@@ -43,7 +43,7 @@ def _write_csv(path, cols, rows):
         w = csv.writer(f)
         w.writerow(cols)
         for r in rows:
-            w.writerow(["" if r.get(c) is None else repr(r[c]) if isinstance(r[c], float) else r[c] for c in cols])
+            w.writerow(["" if r.get(c) is None else repr(float(r[c])) if isinstance(r[c], float) else r[c] for c in cols])
 
 
 def load_survey(path):
@@ -116,6 +116,8 @@ def _usable(polls, min_dist_m):
 def fit_log_distance(polls, min_dist_m=1.0):
     """Least squares of rssi = a - 10 n log10(d); sigma uses count-2 degrees of freedom."""
     u = _usable(polls, min_dist_m)
+    if len(u) < 3:
+        raise ValueError(f"fit_log_distance needs at least 3 polls at or beyond min_dist_m, got {len(u)}")
     lg = np.array([10 * math.log10(p["dist_m"]) for p in u])
     y = np.array([p["rssi_dbm"] for p in u])
     A = np.column_stack([np.ones(len(u)), -lg])
