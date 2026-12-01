@@ -12,6 +12,7 @@ same file: wiring, ns-3, pose bridge, PX4 launcher and analysis.
 - [Start position in ns-3](#start-position-in-ns-3)
 - [Roles and formation](#roles-and-formation)
 - [Message QoS](#message-qos)
+- [Link calibration keys](#link-calibration-keys)
 - [Docker deployment keys](#docker-deployment-keys)
 - [DDS configuration files](#dds-configuration-files)
 - [Adding robots](#adding-robots)
@@ -50,6 +51,7 @@ Editing a YAML never requires rebuilding ns-3. ns-3 reads the file each time it 
 | `isaac_camera.yaml` | 1 Iris | Isaac Sim spike with a camera (experimental) |
 | `isaac_four_agent_mesh_dropout.yaml` | 4 Iris | Mesh-dropout scenario in Isaac Sim (experimental; does not hold real time) |
 | `custom_consensus.yaml` | 4 x500 | Custom-controller scenario with the template controller (altitude consensus) |
+| `fmrb_floor3_link.yaml` | 2 (network only) | 802.11n 2.4 GHz link with Minstrel-HT and correlated shadowing, for calibration against a measured survey |
 
 The range figures come from the distance sweep reported in [EXPERIMENTS.md](EXPERIMENTS.md).
 
@@ -60,8 +62,8 @@ The range figures come from the distance sweep reported in [EXPERIMENTS.md](EXPE
 | `experiment` | `name`, `duration_s`, `log_dir` |
 | `time` | `ns3_sync_mode`, `ns3_hard_limit_s`, `max_lag_ms`, `min_rtf`, `rtf_window_s` |
 | `network.technology` | Radio technology, which selects the ns-3 scenario. Default and only built-in value: `wifi` |
-| `network.wifi` | `standard`, `band`, `mac`, `rate_manager`, `data_mode`, `control_mode`, `tx_power_dbm`, `error_rate_model`, `retry_limit`, `phy.*` |
-| `network.channel` | `loss` (list of propagation loss models), `delay` |
+| `network.wifi` | `standard`, `band`, `channel_number`, `channel_width_mhz`, `spatial_streams`, `short_guard_interval`, `mac`, `rate_manager`, `data_mode`, `control_mode`, `tx_power_dbm`, `error_rate_model`, `retry_limit`, `mac_queue.*`, `phy.*` |
+| `network.channel` | `loss` (list of propagation loss models, see [Loss models](#loss-models)), `delay` |
 | `network.link_log_interval_s` | Interval of the pair signal log `pair_rssi.csv` in simulated seconds. Default 0.5; 0 disables it |
 | `network.pose` | Pose feed: `transport`, `listen_addr`, `port`, `rate_hz`. Omit the section to run with static positions |
 | `network.radio_subnet` | Subnet of the emulated radio, for example `10.10.0.0/24` |
@@ -73,6 +75,7 @@ The range figures come from the distance sweep reported in [EXPERIMENTS.md](EXPE
 | `scenario` | `type` and the keys of that scenario. See the table below |
 | `simulator` | `type` and the keys of that simulator. See the table below |
 | `containers` | Docker deployment only. See [Docker deployment keys](#docker-deployment-keys) |
+| `calibration` | Optional, read only by the link-calibration tools. See [Link calibration keys](#link-calibration-keys) |
 
 Values of `network.wifi`:
 
@@ -80,9 +83,49 @@ Values of `network.wifi`:
 |---|---|
 | `standard` | `80211a` (default), `80211g`, `80211n`, `80211ac`, `80211ax` |
 | `band` | `5GHZ` or `2_4GHZ`. Default `5GHZ`, or `2_4GHZ` for `80211g` |
+| `rate_manager` | Required. `ConstantRate`, `Minstrel` or `MinstrelHt`. See the table below |
+| `data_mode`, `control_mode` | ns-3 mode names, for example `OfdmRate12Mbps`. Required with `ConstantRate`, unused otherwise |
 | `error_rate_model` | `TableBased` or `Nist` |
 | `retry_limit` | Number of transmission attempts; `null` keeps the ns-3 default |
 | `phy.*` | `rx_noise_figure_db`, `preamble_detection_min_rssi_dbm`, `preamble_detection_snr_db`, `cca_ed_threshold_dbm`, `rx_sensitivity_dbm` |
+
+Rate manager and the optional radio keys of `network.wifi`. Each optional key's default reproduces the behaviour
+before the key existed (ns-3 3.48 defaults):
+
+| Key | Unit | Default | Values | ns-3 attribute | Effect |
+|---|---|---|---|---|---|
+| `rate_manager` | | none (required) | `ConstantRate`, `Minstrel` (`80211a`, `80211g`), `MinstrelHt` (`80211n`, `80211ac`, `80211ax`) | `ns3::ConstantRateWifiManager`, `ns3::MinstrelWifiManager`, `ns3::MinstrelHtWifiManager` | Minstrel picks the rate per frame from measured delivery, so loss and airtime vary with signal |
+| `channel_number` | | 0 (standard default) | Channel number valid for the band and width | `WifiPhy::ChannelSettings` (first field) | Selects the centre frequency; no other effect in a single-channel run |
+| `channel_width_mhz` | MHz | 0 (standard default) | 20, 40, 80, 160 as the standard allows | `WifiPhy::ChannelSettings` (second field) | Wider channels raise the rate and the noise floor (3 dB per doubling) |
+| `spatial_streams` | | 1 | 1 to 4; more than 1 needs `80211n`, `80211ac` or `80211ax` | `WifiPhy::Antennas`, `MaxSupportedTxSpatialStreams`, `MaxSupportedRxSpatialStreams` (all set to this value) | Enables multi-stream rates; one-stream frames gain SNR, see below |
+| `short_guard_interval` | | `false` | `true` needs `80211n`, `80211ac` or `80211ax` | `HtConfiguration::ShortGuardIntervalSupported` | 400 ns instead of 800 ns guard interval on HT and VHT rates: 3.6 µs symbols instead of 4.0 µs, about 11 % higher rate |
+| `mac_queue.max_packets` | packets | 500 | Integer >= 1 | `WifiMacQueue::MaxSize` (`"<n>p"`) | A full queue drops new frames; bounds queueing delay under load |
+| `mac_queue.max_delay_ms` | ms | 500 | > 0 | `WifiMacQueue::MaxDelay` | Frames older than this are dropped from the queue; caps queueing latency |
+
+Notes on these keys:
+
+- With `ChannelSettings` unset, `80211a` uses ns-3's default (5 GHz channel 36, 20 MHz). For every other standard, or
+  when `channel_number` or `channel_width_mhz` is given, the scenario sets
+  `{channel_number, channel_width_mhz, BAND_<band>, 0}`.
+- ns-3 models MIMO without a channel matrix. With an AWGN error model (`TableBased`, `Nist`), a frame with fewer streams
+  than receive antennas gets an SNR gain of antennas / streams (3 dB for one stream on two antennas).
+- `short_guard_interval` does not change the guard interval of HE rates (`80211ax`), which `HeConfiguration` sets.
+- The MAC queue limits apply per access category. They are set with `Config::SetDefault` before the devices exist.
+- ns-3 refuses an invalid combination at start-up and names the key, for example
+  `network.wifi.rate_manager MinstrelHt needs network.wifi.standard 80211n, 80211ac or 80211ax`.
+
+### Loss models
+
+`network.channel.loss` is a list. ns-3 applies the entries in order and their losses add in dB.
+
+| `type` | Keys | ns-3 model | Effect |
+|---|---|---|---|
+| `LogDistance` | `exponent` (none), `ref_distance_m` (m), `ref_loss_db` (dB) | `LogDistancePropagationLossModel` (`Exponent`, `ReferenceDistance`, `ReferenceLoss`) | Mean path loss against distance |
+| `CorrelatedShadowing` | `sigma_db` (dB, >= 0), `decorrelation_m` (m, > 0), `stream` (integer >= 0) | `CorrelatedShadowingLossModel` (`SigmaDb`, `DecorrelationDistance`; `stream` passed to `AssignStreams`) | Zero-mean log-normal shadowing per pair, correlated over travelled distance |
+| `Nakagami` | `m` (none, >= 0.5) | `NakagamiPropagationLossModel` (`m0` = `m1` = `m2` = `m`) | Fast fading, redrawn for every frame; `m` = 1 is Rayleigh |
+
+All keys of an entry are required. `stream` fixes the random stream, so two runs with the same YAML and the same
+ns-3 run number draw the same shadowing. [SIGNAL_MODEL.md](SIGNAL_MODEL.md) gives the equations and their limits.
 
 The receiver parameters in `network.wifi.phy` decide which mechanism limits the range. Each corresponds to a measurable
 hardware quantity. [SIGNAL_MODEL.md](SIGNAL_MODEL.md) lists the defaults and their origin.
@@ -218,6 +261,39 @@ is then shared by all senders, and depth 1 lets simultaneous heartbeats overwrit
 
 The profile applies to `tests/leader_follower_fly.sh`, `tests/containers_mesh_dropout.sh` and the Docker deployment.
 `tests/swarm_leader_follower.sh` and the sweep scripts start the node directly and use its defaults.
+
+## Link calibration keys
+
+The optional `calibration` section holds the inputs of the link calibration against a measured survey. The ns-3
+scenario and the orchestrator ignore it. `fmrb_floor3_link.yaml` contains one:
+
+```yaml
+calibration:
+  survey_dir: logs/link_survey/floor3-one-node-3-trimmed
+  survey_bag: floor3-one-node-3-trimmed (2026-11-14, SHA-256 1b8d2d40...)
+  antenna_height_m: 1.0
+  tolerances: {overall_loss_pp: 5, band_loss_pp: 15, band_rtt_p50_factor: 2, band_rtt_p95_factor: 3,
+               fit_a_db: 3, fit_n: 0.5, fit_sigma_db: 2, min_band_pings: 50, min_band_answered: 10}
+```
+
+| Key | Unit | Meaning |
+|---|---|---|
+| `survey_dir` | | Extracted survey directory. It lies under `logs/` and is not part of the repository |
+| `survey_bag` | | Name, date and SHA-256 of the recording the survey was extracted from |
+| `antenna_height_m` | m | Antenna height of both nodes. An assumption: the survey did not record heights |
+| `tolerances.overall_loss_pp` | percentage points | Overall ping loss must agree within this |
+| `tolerances.band_loss_pp` | percentage points | Ping loss of each scored RSSI band must agree within this |
+| `tolerances.band_rtt_p50_factor` | factor | RTT p50 of answered pings in each scored band must agree within this factor |
+| `tolerances.band_rtt_p95_factor` | factor | RTT p95 in each scored band must agree within this factor |
+| `tolerances.fit_a_db` | dB | Fitted RSSI at 1 m (A) must agree within this |
+| `tolerances.fit_n` | none | Fitted path-loss exponent must agree within this |
+| `tolerances.fit_sigma_db` | dB | Residual standard deviation of the fit must agree within this |
+| `tolerances.min_band_pings` | pings | A band is scored when the measured half has at least this many pings in it |
+| `tolerances.min_band_answered` | pings | A scored band's RTT criteria are scored when it has at least this many answered pings |
+
+The tolerances were fixed on 2026-12-01, before any calibration run. A run is valid only if the ns-3 lag stays within
+`time.max_lag_ms` throughout. The loss chain in `fmrb_floor3_link.yaml` is an initial fit of the whole survey and is
+replaced by the calibration.
 
 ## Docker deployment keys
 

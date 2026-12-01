@@ -4,12 +4,14 @@ How the received signal strength between two agents is calculated: the equation,
 set and where it comes from. `tools/plot_comm_map.py` draws this quantity.
 
 Versions: ns-3 3.48 with the local patch in `ns3/patches/`, `ns3::LogDistancePropagationLossModel`,
-`ns3::ThresholdPreambleDetectionModel`.
+`ns3::ThresholdPreambleDetectionModel`, `ns3::NakagamiPropagationLossModel` and this repository's
+`ns3::CorrelatedShadowingLossModel` (`ns3/scenarios/wifi_adhoc_tap/correlated-shadowing-loss-model.*`).
 
 ## Contents
 
 - [Quantity](#quantity)
 - [Equation](#equation)
+- [Random loss terms](#random-loss-terms)
 - [Code locations](#code-locations)
 - [Parameters and their origin](#parameters-and-their-origin)
 - [Link detectability](#link-detectability)
@@ -60,6 +62,47 @@ Values computed from that equation (arithmetic, not a simulation result):
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | P_rx (dBm) | -30.68 | -39.71 | -49.98 | -57.77 | -66.80 | -72.08 | -75.83 | -78.74 | -82.01 | -84.02 | -90.68 |
 
+## Random loss terms
+
+Two optional entries of `network.channel.loss` add random terms to the log-distance mean. Both are off unless listed.
+
+### Correlated shadowing
+
+`CorrelatedShadowing` keeps one shadowing loss `s` (dB) per unordered pair of agents, so both directions of a pair see
+the same value. The received power is `P_rx = P_rx,LogDistance - s`. On the pair's first evaluation, and whenever either
+agent has moved:
+
+```text
+s_0 = sigma * N(0, 1)
+D   = |p_a - p_a,last| + |p_b - p_b,last|          travelled distance of both antennas since the last update (m)
+rho = exp(-D / d_c)
+s  <- rho * s + sqrt(1 - rho^2) * sigma * N(0, 1)
+```
+
+| Symbol | Meaning | YAML key | Unit |
+|---|---|---|---|
+| `sigma` | Standard deviation of the shadowing | `sigma_db` | dB |
+| `d_c` | Decorrelation distance: the autocorrelation falls to 1/e over this travelled distance | `decorrelation_m` | m |
+| `N(0, 1)` | Standard normal draw from the model's random stream | `stream` (first stream index) | |
+
+This is the first-order autoregressive model of Gudmundson (1991). `s` has the distribution N(0, `sigma`^2) for any
+step size, and stays fixed while both agents stand still. A repeated evaluation without movement, such as the pair
+log, returns the stored value and does not advance the process.
+
+### Nakagami fading
+
+`Nakagami` multiplies the received power, in linear units, by a Gamma-distributed factor with shape `m` and mean 1.
+ns-3 draws a new factor for every frame and every call. The scenario sets the same `m` for all three of ns-3's distance
+ranges (`m0`, `m1`, `m2`). `m` = 1 is Rayleigh fading; larger `m` fluctuates less. The factor has mean 1 in linear
+power, so its mean in dB is negative (about -2.5 dB for `m` = 1).
+
+### Python model
+
+`orchestrator/linkmodel.py` returns the log-distance mean only. It skips `CorrelatedShadowing` and `Nakagami` and
+rejects any other type. `shadowing_sigma_db()` returns the root-sum-square of all `sigma_db` values, the spread of
+the shadowing around that mean. The map fallback and the mesh-dropout planner therefore use the mean, not the value a
+pair has in a run. `pair_rssi.csv` holds the value ns-3 used.
+
 ## Code locations
 
 | Step | Location |
@@ -69,14 +112,15 @@ Values computed from that equation (arithmetic, not a simulation result):
 | Evaluate every ordered pair | `LinkLogTick()`, same file, every `network.link_log_interval_s` (default 0.5 s simulated) |
 | Write the log | `<log dir>/ns3/pair_rssi.csv`: `t_s, tx, rx, distance_m, rssi_dbm, below_floor` |
 | Read and draw | `PairLog`, `make_rssi_of()` and `draw_panel()` in `tools/plot_comm_map.py` |
-| Fallback without `pair_rssi.csv` | `rx_power_dbm()` in `tools/plot_comm_map.py` |
+| Fallback without `pair_rssi.csv` | `rx_power_dbm()` in `orchestrator/linkmodel.py`, imported by `tools/plot_comm_map.py` |
 
 The real frames and the log use the same loss object, so a change to `network.channel.loss` or to the positions changes
 both. The fallback evaluates the same equation from the YAML, and the figure title then says "YAML-formula estimate".
 
 ## Parameters and their origin
 
-No parameter is calibrated to hardware.
+No parameter in the table below is calibrated to hardware. `fmrb_floor3_link.yaml` holds an initial fit to a measured
+802.11n survey, described in its comments and in [CONFIGURATION.md](CONFIGURATION.md), "Link calibration keys".
 
 | YAML key | Value | Origin |
 |---|---|---|
@@ -163,18 +207,30 @@ It is reported in [EXPERIMENTS.md](EXPERIMENTS.md) and has not been repeated wit
 
 ## Limitations
 
-- Received power depends only on distance. Shadowing, multipath fading, obstacles and antenna patterns are not modelled.
+- The mean received power depends only on distance. Obstacles and antenna patterns are not modelled.
+- Shadowing (`CorrelatedShadowing`) is a random process per pair, driven by travelled distance. It is not
+  geometry-aware: it does not know walls, and two positions on either side of a wall can have the same value.
+- Shadowing of different pairs is independent. Real links that share a node or a path are correlated; not modelled.
+- Shadowing has no time term: it changes only when an agent moves, not when people or objects move around static agents.
+- `Nakagami` fading is independent from frame to frame. Real fading is correlated over about half a wavelength and over
+  time; not modelled.
+- With `Nakagami` in the chain, each `pair_rssi.csv` value is one more independent draw, not the power of a real frame.
 - The model has a hard edge at the floor. Real radios fluctuate and degrade gradually.
 - `pair_rssi.csv` contains no traffic effects: contention, collisions and hidden nodes are absent.
 - `below_floor` uses the RSSI floor only, not the SNR threshold or the error-rate model.
-- The rate is fixed (`ConstantRate`, `OfdmRate12Mbps`). Rate adaptation is not used.
-- The scenario supports only `LogDistance` loss models.
+- The provided flight configurations use a fixed rate (`ConstantRate`, `OfdmRate12Mbps`). `Minstrel` and `MinstrelHt`
+  rate adaptation are available through `network.wifi.rate_manager`.
+- The scenario supports the loss types `LogDistance`, `CorrelatedShadowing` and `Nakagami` only.
 - The map draws the weaker of the two directions of a pair. With equal power and gains they are equal.
 - Samples are taken every 0.5 s of simulated time, so a label can lag the drawn geometry by one sample interval.
 - Altitude conversion assumes ground at z = 0. See [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## References
 
+- M. Gudmundson, "Correlation model for shadow fading in mobile radio systems," Electronics Letters 27(23),
+  2145-2146, 1991. Exponentially correlated shadowing.
+- M. Nakagami, "The m-distribution: a general formula of intensity distribution of rapid fading," in *Statistical
+  Methods in Radio Wave Propagation*, Pergamon, 1960. Nakagami-m fading.
 - H. T. Friis, "A Note on a Simple Transmission Formula," Proc. IRE 34(5), 254-256, 1946. Free-space loss.
 - T. S. Rappaport, *Wireless Communications: Principles and Practice*, 2nd ed., Prentice Hall, 2002. Log-distance
   path-loss model and typical exponents. Chapter and table numbers are not verified here.

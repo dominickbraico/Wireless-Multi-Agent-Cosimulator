@@ -85,7 +85,9 @@ and the ghost device adopts the wrong MAC. Unicast frames are then missed and re
 
 The default channel model is 802.11a at a constant OFDM rate of 12 Mbit/s (control frames 6 Mbit/s), 16 dBm transmit
 power, log-distance path loss with exponent 3.0 and constant-speed propagation delay. The receiver parameters and the
-error-rate model are explicit in the YAML and decide which mechanism limits the range. See
+error-rate model are explicit in the YAML and decide which mechanism limits the range. Optional keys add Minstrel or
+Minstrel-HT rate adaptation, several spatial streams, per-pair correlated log-normal shadowing and Nakagami fading; the
+shadowing is a random process per pair driven by travelled distance, not a model of the building. See
 [CONFIGURATION.md](CONFIGURATION.md) and [SIGNAL_MODEL.md](SIGNAL_MODEL.md).
 
 ## Position feed
