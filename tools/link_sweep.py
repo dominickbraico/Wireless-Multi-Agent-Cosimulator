@@ -13,7 +13,11 @@ rows with repeat j). A combination's score is the mean over its 1 + R runs, its 
 lists them and DIR/best.yaml is the config with the lowest mean. A single run never picks the winner: batman-adv timing,
 Minstrel-HT probing and real-time scheduling vary between runs even with seeded propagation. A confirmed combination
 with any invalid run (ns-3 lag above time.max_lag_ms) or a missing result is not eligible.
---resume skips runs already in sweep.csv. Only the calibration half is ever swept; never tune on the validation half.
+--resume skips runs already in sweep.csv, after checking that its key columns and recorded values match the current
+grid expansion (exit 2 otherwise); rows with no score (no compare.json) are rerun, rows with a score and valid=0 (lag-
+invalid) are kept. Without --resume an existing sweep.csv is never overwritten (exit 2). After 3 consecutive runs with
+no compare.json the sweep stops (exit 3, CSV kept); Ctrl-C exits 130 with the rows written so far kept.
+Only the calibration half is ever swept; never tune on the validation half.
 """
 import argparse
 import copy
@@ -28,6 +32,15 @@ import yaml
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OVERHEAD_S = 90          # stack start-up, hold, teardown and conversion around the replayed window (observed, not exact)
+
+
+class SweepExit(Exception):
+    def __init__(self, code, msg):
+        super().__init__(msg)
+        self.code = code
+
+
+MAX_CONSECUTIVE_FAILURES = 3
 
 
 def set_key(cfg, dotted, value):
@@ -59,16 +72,19 @@ def run_one(cfg_path, out_dir):
     """One real-time calibration run; returns {score, valid, passed} (score None, valid False if no compare.json).
     The test exits non-zero when a check fails, which is a result, not an error."""
     os.makedirs(out_dir, exist_ok=True)
+    stale = os.path.join(out_dir, "compare.json")
+    if os.path.exists(stale):
+        os.remove(stale)         # a run that dies before the compare step must not inherit an old result
     env = dict(os.environ, OUT=os.path.abspath(out_dir))
     with open(os.path.join(out_dir, "sweep_run.log"), "w") as log:
         subprocess.run([os.path.join(ROOT, "tests/containers_link_calibration.sh"), "--config", os.path.abspath(cfg_path),
                         "--half", "calib"], env=env, stdout=log, stderr=subprocess.STDOUT)
     try:
-        with open(os.path.join(out_dir, "compare.json")) as f:
+        with open(stale) as f:
             c = json.load(f)
-    except (OSError, ValueError):
+        return {"score": float(c["score"]), "valid": bool(c["result"]["valid"]), "passed": bool(c["result"]["passed"])}
+    except (OSError, ValueError, KeyError, TypeError):      # missing, partial or malformed compare.json
         return {"score": None, "valid": False, "passed": False}
-    return {"score": c.get("score"), "valid": bool(c["result"]["valid"]), "passed": bool(c["result"]["passed"])}
 
 
 def _enc(v):
@@ -95,12 +111,21 @@ def sweep(config, grid_path, out, resume=False, confirm_top=3, repeats=2):
     os.makedirs(out, exist_ok=True)
     csv_path = os.path.join(out, "sweep.csv")
     cols = ["index", "repeat"] + keys + ["score", "valid", "passed"]
-    done = {}                  # (index, repeat) -> row
-    if resume and os.path.exists(csv_path):
-        for r in csv.DictReader(open(csv_path)):
-            done[(int(r["index"]), int(r["repeat"]))] = r
-    elif os.path.exists(csv_path):
-        os.remove(csv_path)
+    done = {}                  # (index, repeat) -> row; a later row for the same run replaces an earlier one
+    if os.path.exists(csv_path) and not resume:
+        raise SweepExit(2, f"{csv_path} exists: use --resume to continue it, or pick a new --out (it is the only record of earlier runs)")
+    if os.path.exists(csv_path):
+        with open(csv_path, newline="") as f:
+            rd = csv.DictReader(f)
+            if rd.fieldnames != cols:
+                raise SweepExit(2, f"--resume: sweep.csv columns {rd.fieldnames} differ from the grid's {cols}")
+            for r in rd:
+                i = int(r["index"])
+                if i >= len(combos) or any(r[k] != _enc(combos[i][0][k]) for k in keys):
+                    raise SweepExit(2, f"--resume: sweep.csv row for combination {i} does not match the current grid/config")
+                if r["score"] != "":          # no score = no compare.json: rerun it
+                    done[(i, int(r["repeat"]))] = r
+            # a changed base config is not detectable here beyond the grid keys; use a new --out when it changes
     if not os.path.exists(csv_path):
         with open(csv_path, "w", newline="") as f:
             csv.writer(f).writerow(cols)
@@ -109,6 +134,8 @@ def sweep(config, grid_path, out, resume=False, confirm_top=3, repeats=2):
     est = (len(combos) + n_conf * repeats) * (_window_s(base) + OVERHEAD_S)
     print(f"{len(combos)} combinations + {n_conf} x {repeats} confirmation runs, estimated {est / 3600:.1f} h "
           f"(= (combinations + K*R) x (window {_window_s(base):.0f} s + {OVERHEAD_S} s))", flush=True)
+
+    fails = [0]
 
     def do(i, rep, cfg, assign):
         if (i, rep) in done:
@@ -119,6 +146,7 @@ def sweep(config, grid_path, out, resume=False, confirm_top=3, repeats=2):
         with open(cp, "w") as f:
             yaml.safe_dump(cfg, f, sort_keys=False)
         res = run_one(cp, d)
+        fails[0] = fails[0] + 1 if res.get("score") is None else 0
         row = {"index": i, "repeat": rep, **{k: _enc(assign[k]) for k in keys},
                "score": "" if res.get("score") is None else repr(float(res["score"])),
                "valid": int(bool(res.get("valid"))), "passed": int(bool(res.get("passed")))}
@@ -126,6 +154,8 @@ def sweep(config, grid_path, out, resume=False, confirm_top=3, repeats=2):
             csv.DictWriter(f, cols).writerow(row)
         done[(i, rep)] = {k: str(v) for k, v in row.items()}
         print(f"run {i}" + (f" r{rep}" if rep else "") + f": score {row['score'] or '-'} valid {row['valid']} passed {row['passed']}", flush=True)
+        if fails[0] >= MAX_CONSECUTIVE_FAILURES:
+            raise SweepExit(3, f"{fails[0]} consecutive runs produced no compare.json (see {d}/sweep_run.log); stopping, sweep.csv kept")
         return done[(i, rep)]
 
     for i, (assign, cfg) in enumerate(combos):
@@ -170,7 +200,14 @@ def main():
     ap.add_argument("--confirm-top", type=int, default=3, help="valid combinations to rerun (default 3)")
     ap.add_argument("--repeats", type=int, default=2, help="reruns per confirmed combination (default 2)")
     a = ap.parse_args()
-    return 0 if sweep(a.config, a.grid, a.out, a.resume, a.confirm_top, a.repeats) else 1
+    try:
+        return 0 if sweep(a.config, a.grid, a.out, a.resume, a.confirm_top, a.repeats) else 1
+    except SweepExit as e:
+        print(str(e), file=sys.stderr)
+        return e.code
+    except KeyboardInterrupt:
+        print("interrupted; rows written so far are in sweep.csv (rerun with --resume)", file=sys.stderr)
+        return 130
 
 
 if __name__ == "__main__":

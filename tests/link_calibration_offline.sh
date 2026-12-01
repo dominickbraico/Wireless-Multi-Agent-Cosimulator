@@ -329,6 +329,77 @@ try:
 except BaseException as e:
     check("confirmation picks by mean", False, repr(e))
 
+print("-- sweep protections")
+def code_of(fn):
+    try:
+        fn()
+        return 0
+    except sw.SweepExit as e:
+        return e.code
+try:
+    # invalid run excluded from the winner; missing compare.json = None/invalid and retried on resume
+    d = tempfile.mkdtemp()
+    with open(d + "/base.yaml", "w") as f:
+        yaml.safe_dump(base, f, sort_keys=False)
+    with open(d + "/g.yaml", "w") as f:
+        yaml.safe_dump({"network.wifi.retry_limit": [4, 10]}, f)
+    st = {"fail10": True}
+    def stub2(cfg_path, out_dir):
+        rl = yaml.safe_load(open(cfg_path))["network"]["wifi"]["retry_limit"]
+        if rl == 4:
+            return {"score": 0.5, "valid": False, "passed": False}      # best score but lag-invalid
+        if st["fail10"]:
+            return {"score": None, "valid": False, "passed": False}
+        return {"score": 2.0, "valid": True, "passed": False}
+    sw.run_one = stub2
+    sw.sweep(d + "/base.yaml", d + "/g.yaml", d + "/o", False, 3, 1)
+    check("sweep: no compare.json is not eligible, no best.yaml", not os.path.exists(d + "/o/best.yaml"))
+    st["fail10"] = False
+    sw.sweep(d + "/base.yaml", d + "/g.yaml", d + "/o", True, 3, 1)
+    best = yaml.safe_load(open(d + "/o/best.yaml"))
+    rows = list(csv.DictReader(open(d + "/o/confirm.csv")))
+    check("sweep: invalid run excluded from winner; empty-score row retried on resume",
+          best["network"]["wifi"]["retry_limit"] == 10 and [r["index"] for r in rows] == ["1"], str(rows))
+    # lag-invalid row with a score is kept (not rerun) on resume
+    n = []
+    sw.run_one = lambda c, o: n.append(1) or {"score": 2.0, "valid": True, "passed": False}
+    sw.sweep(d + "/base.yaml", d + "/g.yaml", d + "/o", True, 3, 1)
+    check("sweep: resume keeps lag-invalid scored rows", not n, f"{len(n)} reruns")
+    # refused rerun without --resume, csv untouched
+    before = open(d + "/o/sweep.csv").read()
+    c = code_of(lambda: sw.sweep(d + "/base.yaml", d + "/g.yaml", d + "/o", False, 3, 1))
+    check("sweep: rerun without --resume refused", c == 2 and open(d + "/o/sweep.csv").read() == before, f"code {c}")
+    # changed grid refused on resume
+    with open(d + "/g2.yaml", "w") as f:
+        yaml.safe_dump({"network.wifi.retry_limit": [4, 11]}, f)
+    c = code_of(lambda: sw.sweep(d + "/base.yaml", d + "/g2.yaml", d + "/o", True, 3, 1))
+    with open(d + "/g3.yaml", "w") as f:
+        yaml.safe_dump({"network.wifi.retry_limit": [4, 10], "time.max_lag_ms": [10]}, f)
+    c3 = code_of(lambda: sw.sweep(d + "/base.yaml", d + "/g3.yaml", d + "/o", True, 3, 1))
+    check("sweep: resume with a changed grid refused", c == 2 and c3 == 2, f"codes {c}, {c3}")
+    # 3 consecutive failures stop the sweep
+    with open(d + "/g4.yaml", "w") as f:
+        yaml.safe_dump({"network.wifi.retry_limit": [1, 2, 3, 4, 5, 6]}, f)
+    n = []
+    sw.run_one = lambda c, o: n.append(1) or {"score": None, "valid": False, "passed": False}
+    c = code_of(lambda: sw.sweep(d + "/base.yaml", d + "/g4.yaml", d + "/o4", False, 3, 1))
+    check("sweep: stops after 3 consecutive failures", c == 3 and len(n) == 3 and os.path.exists(d + "/o4/sweep.csv"), f"code {c}, {len(n)} runs")
+    # run_one itself: stale compare.json removed, malformed one gives None (fake test script)
+    fr = tempfile.mkdtemp(); os.makedirs(fr + "/tests")
+    sw.ROOT = fr
+    out = fr + "/run"; os.makedirs(out)
+    json.dump({"score": 0.1, "result": {"valid": True, "passed": True}}, open(out + "/compare.json", "w"))
+    with open(fr + "/tests/containers_link_calibration.sh", "w") as f:
+        f.write("#!/bin/sh\nexit 1\n")
+    os.chmod(fr + "/tests/containers_link_calibration.sh", 0o755)
+    r1 = sw.run_one(d + "/base.yaml", out)
+    with open(fr + "/tests/containers_link_calibration.sh", "w") as f:
+        f.write('#!/bin/sh\necho \'{"score": 1.0}\' > "$OUT/compare.json"\nexit 0\n')
+    r2 = sw.run_one(d + "/base.yaml", out)
+    check("sweep: run_one ignores stale and malformed compare.json", r1["score"] is None and not r1["valid"] and r2["score"] is None and not r2["valid"], f"{r1} {r2}")
+except BaseException as e:
+    check("sweep protections", False, repr(e))
+
 print("-- simulated run conversion")
 try:
     d = tempfile.mkdtemp()
