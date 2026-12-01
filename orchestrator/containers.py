@@ -34,6 +34,14 @@ DEFAULT_LINK_BASE = "10.30.0.0/16"
 MESH_ROUTING = ("batman_adv",)
 
 
+def processing_delay_ms(cfg):
+    """network.processing_delay_ms -> float >= 0 (default 0 = no qdisc is touched). Raises ValueError naming the key."""
+    v = (cfg.get("network") or {}).get("processing_delay_ms", 0)
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v < 0:
+        raise ValueError(f"network.processing_delay_ms: must be a number >= 0 (milliseconds), got {v!r}")
+    return float(v)
+
+
 def mesh(cfg):
     """-> None (no mesh routing) or {"routing", "orig_interval_ms"}. Raises ValueError naming the key."""
     m = (cfg.get("network") or {}).get("mesh")

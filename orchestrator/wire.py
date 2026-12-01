@@ -165,6 +165,8 @@ def down(cfg, be):
 
 
 def up(cfg, be):
+    if float((cfg.get("network") or {}).get("processing_delay_ms", 0) or 0) > 0:
+        sys.exit("network.processing_delay_ms is supported in the Docker deployment only")
     down(cfg, be)
     prefix = cfg["network"]["radio_subnet"].split("/")[1]
     macs = []

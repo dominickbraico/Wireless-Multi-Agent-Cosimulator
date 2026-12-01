@@ -50,6 +50,24 @@ read got total < "$OUT/udp_rx.txt"
 loss=$(python3 -c "print(round(100*(1-$got/$total),2))")
 python3 -c "import sys; sys.exit(0 if $loss < 1.0 else 1)" && chk "UDP 2 Mbit/s loss ${loss}% (<1%)" ok || chk "UDP loss" "${loss}%"
 
+# network.processing_delay_ms: every agent has a netem delay of that value on the interface toward ns-3 (mesh0 with batman-adv,
+# radio0 without), or no netem qdisc at all when the key is 0 or absent
+PD=$(python3 -c "import yaml,sys; print(float((yaml.safe_load(open(sys.argv[1]))['network'] or {}).get('processing_delay_ms', 0)))" "$CFG")
+PHY=$(python3 -c "import yaml,sys; print('mesh0' if (yaml.safe_load(open(sys.argv[1]))['network'] or {}).get('mesh') else 'radio0')" "$CFG")
+for a in $(plan "' '.join(d['agents'])"); do
+    q=$(dc exec -T "$a" tc qdisc show dev "$PHY" 2>&1 | tr -d '\r')
+    if python3 -c "import sys; sys.exit(0 if $PD > 0 else 1)"; then
+        want=$(python3 -c "print(f'{$PD:g}')")
+        echo "$q" | grep -Eq "netem.* delay ${want//./\\.}(ms|\.0+ms)" && chk "processing_delay_ms: $a $PHY has netem delay ${want} ms" ok || chk "processing_delay_ms: $a $PHY netem delay ${want} ms" "${q:-no qdisc}"
+    else
+        echo "$q" | grep -q netem && chk "processing_delay_ms 0: $a $PHY has no netem qdisc" "$q" || chk "processing_delay_ms 0: $a $PHY has no netem qdisc" ok
+    fi
+done
+dc exec -T agent1 ping -c 20 -i 0.2 -W 2 "$R2" 2>&1 | grep -E "^[0-9]+ bytes" | sed -E 's/.*time=([0-9.]+) ms/\1/' | sort -n > "$OUT/rtt.txt"
+python3 -c "
+import sys; v=[float(x) for x in open(sys.argv[1])]
+print('median RTT of %d pings: %.2f ms (processing_delay_ms %g)' % (len(v), v[len(v)//2] if v else float('nan'), $PD))" "$OUT/rtt.txt"
+
 # isolation: the only path between agents is the emulated radio
 dc exec -T agent1 ping -c 2 -W 1 "$M2" >/dev/null 2>&1 && chk "isolation: agent1 cannot ping agent2 on the management network" "REACHABLE" || chk "isolation: agent1 cannot ping agent2 on the management network" ok
 dc exec -T agent1 ping -c 2 -W 1 "$L2" >/dev/null 2>&1 && chk "isolation: agent1 cannot reach agent2's link network" "REACHABLE" || chk "isolation: agent1 cannot reach agent2's link network" ok

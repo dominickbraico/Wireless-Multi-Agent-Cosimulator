@@ -68,6 +68,7 @@ The range figures come from the distance sweep reported in [EXPERIMENTS.md](EXPE
 | `network.pose` | Pose feed: `transport`, `listen_addr`, `port`, `rate_hz`. Omit the section to run with static positions |
 | `network.radio_subnet` | Subnet of the emulated radio, for example `10.10.0.0/24` |
 | `network.radio_firewall` | `enabled`, `allow_udp_ports` (the RTPS ports of the swarm DDS domain), `allow_icmp_echo` (optional, default false: admit ping on the radio) |
+| `network.processing_delay_ms` | Optional, Docker deployment only, milliseconds, default 0 (no qdisc is changed). When above 0, each agent container runs `tc qdisc replace ... root netem delay <value>ms` on the interface whose frames enter ns-3 (`mesh0` with `network.mesh`, otherwise `radio0`). Every frame an agent sends toward ns-3 is delayed once, so a one-hop ping RTT grows by twice the value. No jitter; netem's default 1000-packet limit. A stand-in for router CPU, driver and wired-hop time that ns-3 does not simulate, not a radio parameter; it also delays batman-adv's own frames. A negative value aborts `cosim up`; the native deployment (`orchestrator/wire.py`) aborts for a value above 0 |
 | `network.mesh` | Optional, Docker deployment: `routing` (`batman_adv`), `orig_interval_ms` (default 1000). See [CONTAINERS.md](CONTAINERS.md), "Mesh routing" |
 | `network.mgmt` | Management network between the simulator and the robots: `bridge`, `subnet`, `bridge_ip` |
 | `agents` | One entry per robot. See [Agents](#agents) |

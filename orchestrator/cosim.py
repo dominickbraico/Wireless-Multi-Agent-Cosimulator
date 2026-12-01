@@ -68,6 +68,7 @@ def cmd_up(a):
     cfg = yaml.safe_load(open(a.config))
     try:
         mesh = containers.mesh(cfg)
+        containers.processing_delay_ms(cfg)              # validate before anything starts
     except ValueError as e:
         sys.exit(f"cosim: {e}")
     if mesh and not os.path.isdir("/sys/module/batman_adv"):

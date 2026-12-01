@@ -166,6 +166,11 @@ measured yet. [CONFIGURATION.md](CONFIGURATION.md) gives units, defaults and ns-
 | `network.wifi.mac_queue.max_packets` | Lower when the queue fills | Higher under load: longer queues |
 | `network.channel.loss` `LogDistance` `exponent`, `ref_loss_db` | Higher at a given distance (lower RSSI); fitted offline, not swept | Through rate choice |
 | `network.channel.loss` `CorrelatedShadowing` `sigma_db` | Wider spread of RSSI at a given distance; fitted offline, not swept | Through rate choice |
+| `network.processing_delay_ms` | Unchanged | Every RTT rises by twice the value (one fixed delay per frame sent toward ns-3, each way) |
+
+Fitting `network.processing_delay_ms` (procedure, Task 9 Stage 2; no value has been fitted yet):
+X = (median of the measured RTT p50 over the scored bands that lose less than 1 %) minus (the same median simulated at
+`processing_delay_ms: 0`), divided by 2, rounded to 0.1 ms, using the calibration half only.
 
 ## Recalibrating on your own survey
 
@@ -197,4 +202,6 @@ measured yet. [CONFIGURATION.md](CONFIGURATION.md) gives units, defaults and ns-
   an HT peer.
 - ath9k uses a multi-rate retry chain, which does not map one-to-one onto ns-3's single `retry_limit`.
 - The external antennas' gain is absorbed in the fitted path loss rather than modelled separately.
+- `network.processing_delay_ms` is one fixed delay. The real router CPU, driver and wired-hop time vary with CPU load and
+  traffic; the model has no jitter and no load dependence.
 - A sweep tool is not implemented. Calibrated values and results are not available yet.

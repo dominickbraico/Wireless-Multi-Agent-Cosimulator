@@ -101,6 +101,12 @@ def agent_side(cfg, name):
         sh(f"ip addr add {p['radio_ip']}/{prefix} dev radio0")
         sh("ip link set radio0 mtu 1500 up")
     sh("ip link set lo up")
+    delay = containers.processing_delay_ms(cfg)
+    if delay > 0:
+        # Stand-in for router CPU, driver and wired-hop time that ns-3 does not simulate. Applied on the interface whose
+        # frames enter ns-3 (mesh0 under batman-adv), so every frame an agent sends is delayed once and a one-hop ping's
+        # RTT grows by 2 x delay. No jitter; netem's default 1000-packet limit.
+        sh(f"tc qdisc replace dev {phy} root netem delay {delay:g}ms")
     sh(f"ip route add 239.255.0.0/16 dev {mgmt}", check=False)       # gz-transport multicast discovery: management side
     rules = wire.radio_firewall_ruleset(cfg)
     if rules:
@@ -110,6 +116,7 @@ def agent_side(cfg, name):
     nft(mgmt_isolation_ruleset(plan, p["mgmt_ip"]), "management isolation")
     print(f"container_net[{name}]: radio0 {p['radio_ip']}/{prefix} mac {p['mac']}; mgmt on {mgmt} {p['mgmt_ip']}; "
           f"radio firewall {'on' if rules else 'off'}; mgmt peers blocked"
+          + (f"; processing delay {delay:g} ms on {phy}" if delay > 0 else "")
           + (f"; batman-adv on mesh0, originator interval {m['orig_interval_ms']} ms" if m else ""), flush=True)
 
 

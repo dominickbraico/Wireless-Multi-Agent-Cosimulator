@@ -185,6 +185,9 @@ before take-off are printed as a `note` and are not part of the criterion.
   batman-adv running in the agents (Docker deployment; [CONTAINERS.md](CONTAINERS.md), "Mesh routing").
 - The validity check sets a lower bound on the real-time factor only. A simulator that runs faster than real time is
   not detected.
+- `network.processing_delay_ms` (Docker deployment) adds a fixed netem delay to every frame an agent sends toward ns-3,
+  standing in for router CPU, driver and wired-hop time that the simulation does not model. It is constant, without
+  jitter or load dependence, and is not a radio effect; it also delays batman-adv's own frames.
 - The ground is assumed at z = 0 in the altitude conversion.
 - The native deployment supports Gazebo with the x500 multirotor. Ground vehicles and the experimental Isaac Sim driver
   are available in the Docker deployment only. See [CONTAINERS.md](CONTAINERS.md).
