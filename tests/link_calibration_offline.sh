@@ -273,6 +273,62 @@ try:
 except BaseException as e:
     check("compare_link with a config outside config/experiments", False, repr(e))
 
+# ------------------------------------------------------------------ sweep tool (stubbed runner: no container run)
+print("-- sweep")
+import copy, csv, yaml
+try:
+    import link_sweep as sw
+    base = {"network": {"wifi": {"phy": {"preamble_detection_min_rssi_dbm": -82, "rx_noise_figure_db": 7}, "retry_limit": 7,
+                                 "error_rate_model": "TableBased"},
+                        "channel": {"loss": [{"type": "LogDistance", "exponent": 3.0}, {"type": "Nakagami", "m": 1.5}]}},
+            "time": {"max_lag_ms": 10}}
+    grid = {"network.wifi.phy.preamble_detection_min_rssi_dbm": [-82, -85], "network.wifi.retry_limit": [None, 4, 10]}
+    combos = sw.expand_grid(base, grid)
+    sets = [c[0] for c in combos]
+    good = len(combos) == 6 and len({json.dumps(s_, sort_keys=True) for s_ in sets}) == 6
+    for assign, cfg in combos:
+        w = cfg["network"]["wifi"]
+        good &= w["phy"]["preamble_detection_min_rssi_dbm"] == assign["network.wifi.phy.preamble_detection_min_rssi_dbm"]
+        good &= w["retry_limit"] == assign["network.wifi.retry_limit"]
+        good &= w["phy"]["rx_noise_figure_db"] == 7 and w["error_rate_model"] == "TableBased" and cfg["time"] == base["time"]
+        good &= cfg["network"]["channel"] == base["network"]["channel"]
+    good &= any(a["network.wifi.retry_limit"] is None for a in sets)
+    good &= base["network"]["wifi"]["retry_limit"] == 7           # the base is not modified
+    c2 = sw.expand_grid(base, {"network.channel.loss.0.exponent": [3.5]})[0][1]
+    good &= c2["network"]["channel"]["loss"][0]["exponent"] == 3.5 and c2["network"]["channel"]["loss"][1] == {"type": "Nakagami", "m": 1.5}
+    check("sweep grid expansion", good, f"{len(combos)} combinations")
+except BaseException as e:
+    check("sweep grid expansion", False, repr(e))
+try:
+    d = tempfile.mkdtemp()
+    with open(d + "/base.yaml", "w") as f:
+        yaml.safe_dump(base, f, sort_keys=False)
+    with open(d + "/grid.yaml", "w") as f:
+        yaml.safe_dump({"network.wifi.retry_limit": [4, 10]}, f, sort_keys=False)
+    seqs = {4: [1.0, 3.0, 3.0], 10: [1.5, 1.6, 1.4]}      # A = retry 4, B = retry 10
+    calls = []
+    def stub(cfg_path, out_dir):
+        rl = yaml.safe_load(open(cfg_path))["network"]["wifi"]["retry_limit"]
+        calls.append(rl)
+        sc = seqs[rl][calls.count(rl) - 1]
+        return {"score": sc, "valid": True, "passed": False}
+    sw.run_one = stub
+    sw.sweep(d + "/base.yaml", d + "/grid.yaml", d + "/out", resume=False, confirm_top=3, repeats=2)
+    conf = list(csv.DictReader(open(d + "/out/confirm.csv")))
+    best = yaml.safe_load(open(d + "/out/best.yaml"))
+    byrl = {r["network.wifi.retry_limit"]: r for r in conf}
+    a_, b_ = byrl["4"], byrl["10"]
+    check("confirmation picks by mean", best["network"]["wifi"]["retry_limit"] == 10 and abs(float(b_["mean"]) - 1.5) < 1e-9
+          and abs(float(a_["mean"]) - 7 / 3) < 1e-9 and abs(float(a_["spread"]) - 2.0) < 1e-9 and len(calls) == 6
+          and os.path.isdir(d + "/out/0_r1") and os.path.isfile(d + "/out/0/experiment.yaml"),
+          f"best retry {best['network']['wifi']['retry_limit']}, A {a_['mean']}/{a_['spread']}, B {b_['mean']}, runs {len(calls)}")
+    # resume: nothing is rerun when sweep.csv already holds every run
+    calls.clear()
+    sw.sweep(d + "/base.yaml", d + "/grid.yaml", d + "/out", resume=True, confirm_top=3, repeats=2)
+    check("sweep --resume skips finished runs", not calls, f"{len(calls)} reruns")
+except BaseException as e:
+    check("confirmation picks by mean", False, repr(e))
+
 print("-- simulated run conversion")
 try:
     d = tempfile.mkdtemp()
