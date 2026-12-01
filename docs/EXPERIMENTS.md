@@ -339,6 +339,10 @@ FAIL line per check and a `score` line, and exits 0 only if every check passes.
 
 Pass criteria, fixed on 2026-12-01 before any calibration or validation run:
 
+> overall ping loss within ±5 percentage points; per scored band loss within ±15 percentage points; per scored band RTT p50 of answered pings within a factor of 2; per scored band RTT p95 within a factor of 3; RSSI-vs-distance fit A within 3 dB, n within 0.5, residual σ within 2 dB; run valid only if ns-3 lag ≤ `time.max_lag_ms` throughout.
+
+The same criteria as a table, for reading; the quoted text above is the definition:
+
 | Criterion | Pass if |
 |---|---|
 | Overall ping loss | within ±5 percentage points of the survey |
