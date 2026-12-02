@@ -1,0 +1,7 @@
+# Stage 3b sweep (docs/LINK_CALIBRATION.md), calibration half only. After stage 3 (config/calibration/fmrb_floor3_grid_loss.yaml)
+# the simulated loss-vs-RSSI curve was a cliff (about 0 % at -75 dBm, near 100 % at -85) while the measured one rises gradually
+# (9 % at -70, 40 % at -75, 51 % at -80, 84 % at -85). The shadowing model changes only over metres, so a frame-to-frame fading
+# term (Nakagami, loss chain entry 2) is calibrated here together with the noise figure. m = 1 is Rayleigh fading (deepest fades).
+# 3 x 3 = 9 combinations, plus the confirmation round (3 x 2).
+network.channel.loss.2.m: [1.0, 2.0, 4.0]
+network.wifi.phy.rx_noise_figure_db: [7.0, 11.0, 15.0]

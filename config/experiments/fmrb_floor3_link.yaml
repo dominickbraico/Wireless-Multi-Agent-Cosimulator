@@ -24,18 +24,19 @@ network:
     mac: adhoc
     rate_manager: MinstrelHt       # rate adaptation; data_mode / control_mode are not used
     tx_power_dbm: 23.0
-    error_rate_model: TableBased   # TableBased (ns-3 default for Yans) | Nist
+    error_rate_model: Nist           # Stage 3 loss sweep winner (logs/sweep_loss combination 11, mean score 11.04 over 3 runs, spread 1.32; 2026-12-01)
     retry_limit: null              # null = ns-3 default (7 attempts)
     phy:                           # receiver parameters; ns-3 defaults
-      rx_noise_figure_db: 7.0
+      rx_noise_figure_db: 15.0   # Stage 3 loss sweep winner (logs/sweep_loss combination 11); re-swept with fading in Stage 3b
       preamble_detection_min_rssi_dbm: -82.0   # frames weaker than this are never detected (hard cutoff)
-      preamble_detection_snr_db: 4.0           # ... or with SNR below this
+      preamble_detection_snr_db: 8.0   # Stage 3 loss sweep winner (logs/sweep_loss combination 11)
       cca_ed_threshold_dbm: -62.0
       rx_sensitivity_dbm: -101.0
   channel:
     loss:                          # calibration-half fit: python3 tools/link_targets.py logs/link_survey/floor3-one-node-3-trimmed --half calib (2026-12-01): a = -18.13 dBm at 1 m, n = 3.685, sigma 6.05 dB, 293 polls
       - {type: LogDistance, exponent: 3.685, ref_distance_m: 1.0, ref_loss_db: 41.13}   # 41.13 = tx power - a = 23 - (-18.13)
       - {type: CorrelatedShadowing, sigma_db: 6.05, decorrelation_m: 6.82, stream: 1}   # sigma and decorrelation distance: same calibration-half fit
+      - {type: Nakagami, m: 1.0}                                                         # fast fading per frame (Stage 3b, 2026-12-01): stage-3 loss curve was a cliff, measured one is gradual; m swept in logs/sweep_fading
     delay: ConstantSpeed
   pose:
     transport: udp
