@@ -102,7 +102,6 @@ tests/run_rootless.sh tests/leader_follower_fly.sh --config config/experiments/f
 | [docs/MESH_DROPOUT.md](docs/MESH_DROPOUT.md) | The mesh-dropout scenario |
 | [docs/SIGNAL_MODEL.md](docs/SIGNAL_MODEL.md) | The received-power equation, its parameters and their origin |
 | [docs/CUSTOM_CONTROLLERS.md](docs/CUSTOM_CONTROLLERS.md) | Running your own ROS 2 packages: YAML keys, launch arguments, radio topics |
-| [docs/STYLE.md](docs/STYLE.md) | Documentation rules |
 | [ns3/patches/README.md](ns3/patches/README.md) | The local ns-3 patch |
 
 ## Repository layout
