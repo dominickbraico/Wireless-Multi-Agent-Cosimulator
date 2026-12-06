@@ -67,16 +67,3 @@ sudo tests/leader_follower_fly.sh
 
 [EXPERIMENTS.md](EXPERIMENTS.md) describes what each test checks. [CONFIGURATION.md](CONFIGURATION.md) describes the
 experiment file.
-
-## Troubleshooting
-
-| Symptom | Cause | Fix |
-|---|---|---|
-| PX4 starts but does not find Gazebo | ROS 2 ships a stub `gz` that shadows the real binary | Put `/usr/bin` first on `PATH` for every process that starts PX4. The scripts do this. |
-| `px4_daemon: error connecting to socket` | Stale `/tmp/px4-sock-*` and `/tmp/px4_lock-*` files from an interrupted run | Run `demo/cleanup.sh`. |
-| Leftover namespaces, bridges or processes | An interrupted run | Run `demo/cleanup.sh`. |
-| Run reported invalid | The ns-3 lag or real-time-factor check failed | Reduce the number of vehicles or free CPU. |
-
-## Limitations
-
-- `tools/setup_px4_runtime.sh` is not tested on a clean machine.

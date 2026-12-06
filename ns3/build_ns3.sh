@@ -15,5 +15,5 @@ for p in "$HERE"/patches/*.patch; do
 done
 # Our scenarios live in this repo; link them into ns-3's scratch/ so they build with it.
 for d in "$HERE"/scenarios/*/; do ln -sfn "${d%/}" "scratch/$(basename "$d")"; done
-./ns3 configure -d optimized --disable-sudo --out="$PWD/build" -G "Unix Makefiles"
+./ns3 configure -d optimized --enable-examples --disable-sudo --out="$PWD/build" -G "Unix Makefiles"
 ./ns3 build tap-wifi-virtual-machine scratch/wifi_adhoc_tap/wifi_adhoc_tap
