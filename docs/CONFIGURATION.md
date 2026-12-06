@@ -49,6 +49,7 @@ Editing a YAML never requires rebuilding ns-3. ns-3 reads the file each time it 
 | `isaac_one_agent.yaml` | 1 Iris | Isaac Sim spike (experimental) |
 | `isaac_camera.yaml` | 1 Iris | Isaac Sim spike with a camera (experimental) |
 | `isaac_four_agent_mesh_dropout.yaml` | 4 Iris | Mesh-dropout scenario in Isaac Sim (experimental; does not hold real time) |
+| `isaac_rover_two_agent.yaml` | 2 R1 rovers | Rover drive test in Isaac Sim (experimental) |
 | `custom_consensus.yaml` | 4 x500 | Custom-controller scenario with the template controller (altitude consensus) |
 
 The range figures come from the distance sweep reported in [EXPERIMENTS.md](EXPERIMENTS.md).
@@ -141,8 +142,8 @@ An agent entry looks like this:
 
 Notes on `vehicle`:
 
-- `x500` is a multirotor in Gazebo, `r1_rover` is the Aion R1 ground vehicle in Gazebo, and `iris` is the Pegasus
-  multirotor in Isaac Sim. `orchestrator/vehicles.py` holds the registry.
+- `x500` is a multirotor in Gazebo, `r1_rover` is the Aion R1 ground vehicle in Gazebo and Isaac Sim, and `iris` is
+  the Pegasus multirotor in Isaac Sim. `orchestrator/vehicles.py` holds the registry.
 - A vehicle with no definition for the chosen `simulator.type` is refused by name before anything starts.
 - `vehicle` selects the PX4 airframe and the simulator model, and must agree with `px4_gz_model`.
 

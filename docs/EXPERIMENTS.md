@@ -319,8 +319,15 @@ The stages belong to the experimental Isaac Sim driver described in [CONTAINERS.
 each stage were fixed before its first run. Stages C to F need `COSIM_ACCEPT_ISAAC_EULA=Y` and images built with
 `python3 orchestrator/cosim.py build --config config/experiments/isaac_one_agent.yaml`.
 
-Hardware and versions of every result below, unless stated: Ubuntu 24.04, RTX 5060 Ti, driver 580.178.04, Isaac Sim
-5.1.0, Pegasus Simulator v5.1.0, PX4 commit `2fc441493eb887199c279e2eff990f3f4cd0deef`.
+Results come from two setups. Both use PX4 commit `2fc441493eb887199c279e2eff990f3f4cd0deef`.
+
+| Setup | Dates | Hardware | Isaac Sim | Pegasus Simulator |
+|---|---|---|---|---|
+| 5.1 | 2026-11-03 to 2026-11-10 | Ubuntu 24.04, RTX 5060 Ti, driver 580.178.04, 16 cores | 5.1.0 | v5.1.0 |
+| 6.2 | 2026-12-06 | Ubuntu 24.04 (kernel 7.0), RTX 5070 Ti, driver 595.112.07, Core Ultra 7 265K (20 cores), 31 GB | 6.2.0 | v5.1.0 with `adapters/isaac_sim/patches/pegasus-isaac-6.2.patch` |
+
+The repository now builds the 6.2 setup. Stages A and B were not re-run on it: stage A uses no Isaac Sim, and stage B
+runs outside the project's stack.
 
 ### Stage A: PX4 attaches to an external MAVLink simulator
 
@@ -396,6 +403,7 @@ COSIM_ACCEPT_ISAAC_EULA=Y tests/containers_isaac_ready.sh
 |---|---|---|
 | 2026-11-03 | Single run, checks 1 to 6 in their first form | All PASS; check 6 rested on the form that could not fail |
 | 2026-11-04 | Single run, checks 1 to 7 | All PASS |
+| 2026-12-06 | Setup 6.2, single run, checks 1 to 7 | All PASS |
 
 The stage shows start-up only. The Gazebo path was re-run after the change: `tests/containers_leader_follower.sh`
 (default configuration, single run) passed all checks, with formation error p95 1.79 m, swarm loss 0 % and a worst
@@ -425,6 +433,7 @@ arms agent1's PX4 and sends `takeoff`.
 |---|---|---|
 | 2026-11-03 | First full run | B1 FAIL from a test defect: the test read `MIS_TAKEOFF_ALT` with `param show`, which prints nothing for an unused parameter. The criterion was not changed. |
 | 2026-11-03 | Single run after the fix (`param show -q`) | All PASS. B1: rise 2.52 m for 2.50 m, resting antenna z 0.16 m. B2: longest gap 0.02 s over 2272 samples |
+| 2026-12-06 | Setup 6.2, single run | All PASS. B1: rise 2.52 m for 2.50 m, resting antenna z 0.16 m. B2: longest gap 0.02 s over 2265 samples |
 
 The stage shows that the vehicle position in Isaac Sim reaches ns-3 and follows a take-off.
 
@@ -458,6 +467,8 @@ The criteria test that a number is produced correctly, not that Isaac Sim meets 
 | 2026-11-03 | `tests/timehealth_isaac.sh --logs <stage D run>`, single run | All PASS |
 | 2026-11-03 | The stage D run: one Iris, empty scene, no sensors, take-off to 2.5 m | Flight window (40.3 s): worst 5 s mean 0.975, worst sample 0.68. Whole stream: worst 5 s mean 0.731. ns-3 lag at most 1.687 ms |
 | 2026-11-03 | Cross-check on a Gazebo run of `tests/containers_leader_follower.sh` | Pose-derived: median 1.000, worst 5 s mean 0.997, samples 0.80 to 1.20. Gazebo `/stats`: median 1.000, worst 5 s mean 1.000 |
+| 2026-12-06 | Setup 6.2, `tests/timehealth_isaac.sh --logs <stage D run>`, single run | All PASS |
+| 2026-12-06 | Setup 6.2, the stage D run | Flight window (43.0 s): worst 5 s mean 2.391, mean 2.408, worst sample 2.18. Whole stream: worst 5 s mean 2.236. ns-3 lag at most 2.884 ms. `WARN  not paced to wall time` |
 
 - The pose-derived value agrees with Gazebo's own on the sliding mean and is noisier per sample.
 - The stage B figures were measured over a whole run that includes the wait for PX4. They are not comparable with the
@@ -496,6 +507,7 @@ A frame is not constant when the standard deviation of a byte sample exceeds 1.0
 | 2026-11-03 | 2, with `save_every: 100` | 15.6 (706 frames in 45.2 s) | Pass | Pass | 0.952 | 1.03 | All PASS |
 | 2026-11-04 | 3, after the review fixes | 16.2 | Pass | F3a and F3b pass | 0.900 | 1.062 | F4 FAIL |
 | 2026-11-04 | 4, after the review fixes | Not recorded here | Pass | F3a and F3b pass | 1.021 | 1.111 | All PASS |
+| 2026-12-06 | 5, setup 6.2 | 27.1 (1223 frames in 45.2 s) | Pass | F3a and F3b pass, 9 frames in the pcap | 1.712 | 1.807 | All PASS |
 
 Observations:
 
@@ -533,17 +545,19 @@ fails that check.
 
 | Date | Run | Outcome |
 |---|---|---|
-| 2026-11-10 | Single run, headless, no camera, 16 cores | Not valid: the real-time-factor check FAILED. Every other check passed. |
+| 2026-11-10 | Setup 5.1, single run, headless, no camera | Not valid: the real-time-factor check FAILED. Every other check passed. |
+| 2026-12-06 | Setup 6.2, single run, headless, no camera | Not valid: the real-time-factor check FAILED. The no-unexplained-loss check FAILED (2 of 8 `LOST` events). Every other check passed. |
 
-| Quantity | Value |
-|---|---|
-| Real-time factor, worst 5 s window mean | 0.291 |
-| Real-time factor, flight-window mean; highest 5 s window mean | 0.594; 0.666 |
-| Real-time factor, 10 s means over the whole run | 0.26 to 0.32 for the first 40 s of the pose stream, then 0.58 to 0.65 |
-| Distance from spawn after touchdown | 0.03 m to 0.21 m |
-| `LOST` after the modelled drop; `UP` relative to the modelled recovery | 1.0 s to 1.3 s; -0.4 s to +0.7 s |
-| agent3 fully disconnected | 17.8 s |
-| ns-3 lag | At most 7.87 ms (limit 10 ms) |
+| Quantity | Setup 5.1 | Setup 6.2 |
+|---|---|---|
+| Real-time factor, worst 5 s window mean | 0.291 | 0.721 |
+| Real-time factor, flight-window mean; highest 5 s window mean | 0.594; 0.666 | 0.778; 0.803 |
+| Real-time factor, 10 s means over the whole run | 0.26 to 0.32 for the first 40 s of the pose stream, then 0.58 to 0.65 | Not computed |
+| Distance from spawn after touchdown | 0.03 m to 0.21 m | 0.03 m to 0.17 m |
+| `LOST` after the modelled drop; `UP` relative to the modelled recovery | 1.0 s to 1.3 s; -0.4 s to +0.7 s | 0.3 s to 1.5 s; -0.2 s to +1.0 s |
+| agent3 fully disconnected | 17.8 s | 17.8 s |
+| ns-3 lag | At most 7.87 ms (limit 10 ms) | At most 0.218 ms (limit 10 ms) |
+| Unexplained `LOST` events | 0 | 2: agent1 and agent4 lost agent2 at ns-3 t = 156.8 s, for 1.8 s and 2.2 s |
 
 - All four vehicles armed, took off, flew their plans in offboard mode, landed and disarmed. ns-3 modelled the three
   planned drops of agent3's links, and the heartbeats showed them in both directions. No `LOST` event was unexplained.
@@ -555,6 +569,46 @@ fails that check.
   physics step waits in turn for an actuator message from each vehicle's PX4, so the waits add up.
 - This is the first run with more than one Isaac vehicle, and the first Isaac flight commanded by the ROS 2 offboard
   nodes. Stages B and D use `px4-commander`.
+- Setup 6.2, unexplained `LOST` events: agent2 was 4 m to 13 m from every other agent, with a modelled signal of -64 dBm
+  to -76 dBm against the -82 dBm floor. ns-3's capture on agent2 holds its frames at a steady 6 per second. agent1's
+  capture holds 1 to 4 of them per second in the same seconds, and agent3 also missed some of agent2's heartbeats. The
+  frames were lost on the emulated channel, not at the simulator. The cause inside ns-3 is not established; collisions
+  between broadcast frames, which 802.11 does not retry, are one candidate. It is a single run.
+
+### Two rovers in the rover drive test
+
+Run the rover drive test with two Aion R1 rovers in Isaac Sim (`adapters/isaac_sim/rover.py`, PX4 airframe
+`10090_none_r1_rover`). The configuration uses the spawn points and scenario of `rover_two_agent.yaml`:
+
+```bash
+COSIM_ACCEPT_ISAAC_EULA=Y tests/containers_rover.sh --config config/experiments/isaac_rover_two_agent.yaml
+```
+
+The criteria are those of the [rover drive test](#rover-drive-test), with one substitution: the real-time factor comes
+from the pose feed of the first agent (`rtf_from_poses`), as for the four multirotors.
+
+| Date | Run | Outcome |
+|---|---|---|
+| 2026-12-06 | Setup 6.2, single run, with Pegasus lockstep | FAIL: the simulation stopped 3 s after arming; neither rover reached a corner |
+| 2026-12-06 | Setup 6.2, single run, rover without lockstep | Not valid: the real-time-factor check FAILED. Every driving check passed. |
+
+| Quantity | agent1 | agent2 |
+|---|---|---|
+| PX4 position, worst closest approach to a corner | 0.44 m | 0.37 m |
+| Ground truth, worst closest approach to a corner | 0.41 m | 0.43 m |
+| Ground truth, distance from spawn at the end | 0.42 m | 0.40 m |
+| Ground-truth z range while driving | 0.03 m | 0.02 m |
+
+| Quantity | Value |
+|---|---|
+| Real-time factor, worst 5 s window mean | 0.902 |
+| Real-time factor, mean over the 35 s from the go signal | 1.038, samples 0.28 to 1.46 |
+| ns-3 lag | At most 2.32 ms (limit 10 ms) |
+
+- The worst window comes from one dip, about 15 s after the go signal, with five samples below 0.6. Its cause is not
+  investigated.
+- In the run with lockstep, simulated time stopped at 22.43 s and PX4 logged `simulator_mavlink` poll timeouts. See
+  [CONTAINERS.md](CONTAINERS.md), Isaac Sim implementation facts.
 
 ## Demo with the Gazebo GUI
 
@@ -587,6 +641,7 @@ internal. The scene is the flat ground box with two lights. The window redraws 2
 | Date | Run | Outcome |
 |---|---|---|
 | 2026-11-10 | Single run, `--no-prompt`, same hardware and versions as the four-multirotor run | The window opened (1440 x 900) and the live map ran. All flight, link and isolation checks passed. The real-time-factor check FAILED: worst 5 s window mean 0.465, flight-window mean 0.547 |
+| 2026-12-06 | Setup 6.2 (Isaac Sim stages), single run, `--no-prompt` | The window opened and the live map ran. All flight, link and isolation checks passed, with no unexplained `LOST` event. The real-time-factor check FAILED: worst 5 s window mean 0.632, flight-window mean 0.688 |
 
 A GUI run is a demonstration, not a valid measurement.
 

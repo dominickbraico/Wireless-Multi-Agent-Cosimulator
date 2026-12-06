@@ -113,7 +113,7 @@ tests/run_rootless.sh tests/leader_follower_fly.sh --config config/experiments/f
 | `ns3/` | ns-3 build script, local patch and scenarios |
 | `orchestrator/` | Network wiring, process launchers, scenario drivers, Docker Compose generator (`cosim.py`) |
 | `docker/` | Dockerfiles and entrypoints for the ns-3, agent and simulator containers |
-| `adapters/` | Simulator adapters: Gazebo pose bridge and sweep driver, Isaac Sim scene script and pose feed |
+| `adapters/` | Simulator adapters: Gazebo pose bridge and sweep driver, Isaac Sim scene script, pose feed and Pegasus patch |
 | `ros2_ws/src/` | ROS 2 packages: `swarm_msgs`, `swarm_control`, `mesh_msgs`, `mesh_control`, `px4_offboard_control`, `radio_relay` |
 | `examples/` | Template workspace for a custom controller |
 | `tests/` | Acceptance and experiment scripts |

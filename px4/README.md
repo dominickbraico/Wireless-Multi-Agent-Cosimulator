@@ -9,6 +9,8 @@ nothing from this directory.
 |---|---|
 | `Dockerfile` | Builds PX4 SITL, the Micro XRCE-DDS Agent and the `px4_msgs` source at pinned versions |
 | `fetch_gazebo_models.sh` | Downloads PX4's Gazebo models and server configuration into `~/.simulation-gazebo` |
+| `airframes/` | This repository's PX4 airframes. `docker/agent.Dockerfile` copies them into the SITL airframe directory; the native runtime does not have them |
+| `airframes/10090_none_r1_rover` | The Aion R1 for a simulator on PX4's MAVLink simulator interface (Isaac Sim) |
 
 The pinned versions are the `ARG` lines at the top of `Dockerfile`.
 

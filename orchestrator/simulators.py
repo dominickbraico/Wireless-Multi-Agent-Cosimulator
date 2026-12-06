@@ -60,7 +60,7 @@ def _gazebo_processes(cfg, world, config_path, log_dir):
     ]
 
 
-# ---- Isaac Sim (spike, experimental): Isaac Sim 5.1.0 + Pegasus Simulator v5.1.0 in one GPU container; each agent's PX4 connects to it over the
+# ---- Isaac Sim (spike, experimental): Isaac Sim 6.2.0 + Pegasus Simulator v5.1.0 (patched for 6.2) in one GPU container; each agent's PX4 connects to it over the
 # simulator MAVLink interface (TCP 4560 + px4_instance on the management network). Pegasus supports multirotors only. docs/CONTAINERS.md, "Isaac Sim".
 ISAAC_EULA_VAR = "COSIM_ACCEPT_ISAAC_EULA"
 ISAAC_GUI_VAR = "COSIM_ISAAC_GUI"                        # "1": Isaac Sim opens its window on the host's X11 display (demo only; rendering lowers the real-time factor)
@@ -103,7 +103,7 @@ def _isaac_service(cfg, world):
         "cap_add": [],
         "gpu": True,
         "healthcheck_cmd": "test -f /logs/.isaac_ready",
-        "healthcheck_retries": 150,                      # first start compiles shaders: about 160 s measured on an RTX 5060 Ti
+        "healthcheck_retries": 150,                      # 5.1.0 took about 160 s to ready (RTX 5060 Ti); 6.2.0 reports app ready about 23 s after start (RTX 5070 Ti)
     }
 
 

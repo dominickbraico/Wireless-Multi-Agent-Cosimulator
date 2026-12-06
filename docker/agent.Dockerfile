@@ -21,6 +21,10 @@ RUN cp -r /opt/ros2_ws/src/px4_msgs /opt/cosim_ws/src/px4_msgs \
     && . /opt/ros/jazzy/setup.sh && cd /opt/cosim_ws && colcon build --event-handlers console_direct- \
     && rm -rf /opt/cosim_ws/build /opt/cosim_ws/log
 
+# This repository's PX4 airframes (px4/airframes/), added to the built SITL's airframe directory that rcS searches by PX4_SIM_MODEL.
+# No PX4 rebuild: SITL reads airframes from that directory at start-up.
+COPY px4/airframes/ /opt/PX4-Autopilot/build/px4_sitl_default/etc/init.d-posix/airframes/
+
 COPY config/dds/ /opt/cosim/config/dds/
 COPY orchestrator/ /opt/cosim/orchestrator/
 COPY docker/entrypoints/agent-entrypoint.sh /opt/cosim/entrypoint.sh
