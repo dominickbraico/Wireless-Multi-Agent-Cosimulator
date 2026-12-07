@@ -9,8 +9,9 @@ For every agent it checks, in this order (thresholds fixed in the docs before th
   3. the simulator's ground truth, as applied in ns-3 (ns3/pose_applied.csv, ENU metres, Gazebo world frame), passed within TRUTH_TOL_M
      of every corner and ended within END_TOL_M of the spawn point (this is what shows the vehicle moved in Gazebo, not just in PX4's estimate);
   4. the vehicle stayed on the ground and upright enough not to flip or jump: ground-truth z varied by at most Z_RANGE_M while driving.
-Run validity (same checks as tools/analyze_formation.py): ns-3 real-time lag within time.max_lag_ms and Gazebo RTF sliding mean >= time.min_rtf
-between the go signal and the last pose.
+Run validity (same checks as tools/analyze_formation.py): ns-3 real-time lag within time.max_lag_ms and the simulator's RTF sliding mean >= time.min_rtf
+between the go signal and the last pose. Gazebo's RTF comes from its stats topic (bridge/rtf.csv); Isaac Sim (simulator.type isaac) has none, so it
+is taken from the pose feed of the first agent (tools/timehealth.py rtf_from_poses), as in tools/analyze_mesh_dropout.py.
 
 Corner geometry: PX4 local frame is NED with its origin at the arming point; ENU world x = East, y = North, so the corners North s, East s
 become world offsets (0, s), (s, s), (s, 0), (0, 0) from the spawn point. Assumes the PX4 local frame is aligned with the world axes (spawn yaw 0).
@@ -26,7 +27,7 @@ import yaml
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "orchestrator"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import scenario_rover
-from timehealth import rtf_check
+from timehealth import rtf_check, rtf_from_poses
 
 ODOM_TOL_M, TRUTH_TOL_M, END_TOL_M, Z_RANGE_M = 0.75, 1.0, 1.5, 0.35
 
@@ -88,7 +89,7 @@ for idx, a in enumerate(cfg["agents"]):
         tw = max(min(math.hypot(x - cx, y - cy) for x, y in xy) for cx, cy in corners_w)
         end = math.hypot(xy[-1][0] - sx, xy[-1][1] - sy)
         zr = max(zs) - min(zs)
-        check(f"{name} Gazebo ground truth within {TRUTH_TOL_M} m of every corner", tw <= TRUTH_TOL_M, f"worst closest approach {tw:.2f} m")
+        check(f"{name} simulator ground truth within {TRUTH_TOL_M} m of every corner", tw <= TRUTH_TOL_M, f"worst closest approach {tw:.2f} m")
         check(f"{name} ended within {END_TOL_M} m of its spawn point (ground truth)", end <= END_TOL_M, f"{end:.2f} m")
         check(f"{name} ground-truth z varied by at most {Z_RANGE_M} m", zr <= Z_RANGE_M, f"{zr:.2f} m")
         report["agents"][name] = {"odom_worst_m": worst, "truth_worst_m": tw, "end_m": end, "z_range_m": zr, "pose_samples": len(xy)}
@@ -101,16 +102,21 @@ try:
     check("ns-3 real-time lag within limit", summ["valid_ns3_lag"], f"max {summ['ns3_max_lag_ms']} ms")
 except FileNotFoundError:
     check("ns-3 summary.json written (clean shutdown)", False)
-rt = [(float(r["t_wall_s"]), float(r["rtf"])) for r in rows(f"{log}/bridge/rtf.csv")]
+sim_type = cfg["simulator"]["type"]
+if sim_type == "isaac":
+    rt = rtf_from_poses(poses, 0)
+else:
+    rt = [(float(r["t_wall_s"]), float(r["rtf"])) for r in rows(f"{log}/bridge/rtf.csv")]
+sim_label = {"gazebo": "Gazebo", "isaac": "Isaac Sim (from the pose feed)"}.get(sim_type, sim_type)
 if rt and poses:
     win, rmin = cfg["time"].get("rtf_window_s", 5.0), cfg["time"]["min_rtf"]
     t_end = max(float(r["t_wall_apply_s"]) for r in poses)
     rc = rtf_check(rt, max(t_go, float(poses[0]["t_wall_apply_s"]) + 5), t_end, rmin, win)
-    check(f"Gazebo RTF {win:g}-s sliding mean >= {rmin}", rc["ok"],
+    check(f"{sim_label} RTF {win:g}-s sliding mean >= {rmin}", rc["ok"],
           f"worst window mean {rc['worst_window_mean']:.3f}, worst sample {rc['worst_sample']:.2f}" if rc["n"] else "no samples")
     report["rtf_worst_window_mean"] = rc["worst_window_mean"]
 else:
-    check("Gazebo RTF samples present", False)
+    check(f"{sim_label} RTF samples present", False)
 
 json.dump(report, open(f"{log}/rover_report.json", "w"), indent=1)
 print("RESULT: " + ("PASS" if ok_all else "FAIL"))

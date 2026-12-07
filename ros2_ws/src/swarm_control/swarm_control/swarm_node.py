@@ -1,7 +1,8 @@
 """Leader-follower swarm node.
 
   role=leader   publishes LeaderState on /swarm/leader_state at rate_hz.
-  role=follower subscribes, computes target = leader position + offset, publishes
+  role=follower subscribes (to every leader, or only to `leader_id` when that is set: several leaders share the topic and
+                tell themselves apart by sender_id = agent_id), computes target = leader position + offset, publishes
                 it locally on /swarm/follower_target, and logs per-message
                 latency and sequence gaps to a CSV.
 
@@ -49,6 +50,7 @@ class SwarmNode(Node):
         self.declare_parameter('circle_radius', 10.0)
         self.declare_parameter('circle_period_s', 40.0)
         self.declare_parameter('link_timeout_s', 1.0)
+        self.declare_parameter('leader_id', 0)                  # follower: accept only this sender_id (0 = any; one leader per run)
         self.declare_parameter('log_csv', '')
         # QoS of /swarm/leader_state, the topic that crosses the emulated channel. Set from the experiment YAML
         # (`swarm.qos.leader_state`, see docs/CONFIGURATION.md). Both ends must use the same values: a best-effort
@@ -68,6 +70,7 @@ class SwarmNode(Node):
             self.create_timer(1.0 / rate, self.publish_state)
         elif self.role == 'follower':
             self.offset = list(self.get_parameter('offset').value)
+            self.leader_id = int(self.get_parameter('leader_id').value)
             self.timeout = float(self.get_parameter('link_timeout_s').value)
             self.sub = self.create_subscription(
                 LeaderState, '/swarm/leader_state', self.on_state, qos)
@@ -132,6 +135,8 @@ class SwarmNode(Node):
 
     # --- follower ---
     def on_state(self, m):
+        if self.leader_id and m.sender_id != self.leader_id:
+            return                            # another leader's state: not ours to follow, and not counted as loss or link
         now = self.get_clock().now()
         latency_ms = (now.nanoseconds - (m.stamp_sent.sec * 10**9 + m.stamp_sent.nanosec)) * 1e-6
         gap = 0 if self.last_seq is None else int(m.seq) - self.last_seq - 1

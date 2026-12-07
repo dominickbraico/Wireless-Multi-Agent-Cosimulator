@@ -60,7 +60,7 @@ def _gazebo_processes(cfg, world, config_path, log_dir):
     ]
 
 
-# ---- Isaac Sim (spike, experimental): Isaac Sim 5.1.0 + Pegasus Simulator v5.1.0 in one GPU container; each agent's PX4 connects to it over the
+# ---- Isaac Sim (spike, experimental): Isaac Sim 6.2.0 + Pegasus Simulator v5.1.0 (patched for 6.2) in one GPU container; each agent's PX4 connects to it over the
 # simulator MAVLink interface (TCP 4560 + px4_instance on the management network). Pegasus supports multirotors only. docs/CONTAINERS.md, "Isaac Sim".
 ISAAC_EULA_VAR = "COSIM_ACCEPT_ISAAC_EULA"
 ISAAC_GUI_VAR = "COSIM_ISAAC_GUI"                        # "1": Isaac Sim opens its window on the host's X11 display (demo only; rendering lowers the real-time factor)
@@ -73,6 +73,14 @@ def _docker_runtimes():
     except (OSError, subprocess.TimeoutExpired):
         return []
     return r.stdout.split() if r.returncode == 0 else []
+
+
+ISAAC_WORLDS_MOUNT = "/isaac_worlds"                     # where the simulator container sees the host's world mirror
+
+
+def isaac_worlds_dir():
+    """Host directory of fetched Isaac Sim environments (tools/fetch_isaac_world.sh): COSIM_ISAAC_WORLDS or ~/.cache/cosim/isaac_worlds."""
+    return os.path.abspath(os.environ.get("COSIM_ISAAC_WORLDS") or os.path.expanduser("~/.cache/cosim/isaac_worlds"))
 
 
 def _isaac_world(cfg, override=None):
@@ -89,6 +97,15 @@ def _isaac_service(cfg, world):
                          f"Read it, then set {ISAAC_EULA_VAR}=Y in the environment of this command. It is not set for you.")
     env = {"ACCEPT_EULA": "Y", "PRIVACY_CONSENT": os.environ.get("COSIM_ISAAC_PRIVACY_CONSENT", "N"), "COSIM_WORLD": world}
     volumes = []
+    iw = cfg["simulator"].get("isaac_world")
+    if iw:
+        # An NVIDIA environment fetched by tools/fetch_isaac_world.sh into the host mirror; the container has no internet, so it reads the mirror
+        # (read-only at ISAAC_WORLDS_MOUNT). simulator.isaac_world is the root layer's path inside the mirror.
+        mirror = isaac_worlds_dir()
+        if not os.path.isfile(os.path.join(mirror, iw)):
+            raise SystemExit(f"simulator.isaac_world {iw} is not in the mirror {mirror}. Fetch it first: tools/fetch_isaac_world.sh "
+                             f"https://omniverse-content-production.s3-us-west-2.amazonaws.com/{iw}")
+        volumes.append(f"{mirror}:{ISAAC_WORLDS_MOUNT}:ro")
     if os.environ.get(ISAAC_GUI_VAR) == "1":
         # Isaac Sim's own window on the host's X11 display (demo/run_container_demo.sh sets these). The X11 socket is a Unix socket, so the simulator's
         # network stays internal. COSIM_ISAAC_XAUTH is an Xauthority file whose cookie has the wildcard family, because the container's hostname is not the host's.
@@ -96,14 +113,16 @@ def _isaac_service(cfg, world):
         if not display or not xauth or not os.path.isfile(xauth):
             raise SystemExit(f"{ISAAC_GUI_VAR}=1 needs DISPLAY (an X11 session) and COSIM_ISAAC_XAUTH (an Xauthority file); demo/run_container_demo.sh prepares both.")
         env.update({ISAAC_GUI_VAR: "1", "DISPLAY": display, "XAUTHORITY": "/tmp/cosim.xauth"})
-        volumes = ["/tmp/.X11-unix:/tmp/.X11-unix:ro", f"{os.path.abspath(xauth)}:/tmp/cosim.xauth:ro"]
+        if os.environ.get("COSIM_ISAAC_CAMERA"):         # viewport camera mode at start (adapters/isaac_sim/follow_cam.py)
+            env["COSIM_ISAAC_CAMERA"] = os.environ["COSIM_ISAAC_CAMERA"]
+        volumes += ["/tmp/.X11-unix:/tmp/.X11-unix:ro", f"{os.path.abspath(xauth)}:/tmp/cosim.xauth:ro"]
     return {
         "environment": env,
         "volumes": volumes,
         "cap_add": [],
         "gpu": True,
         "healthcheck_cmd": "test -f /logs/.isaac_ready",
-        "healthcheck_retries": 150,                      # first start compiles shaders: about 160 s measured on an RTX 5060 Ti
+        "healthcheck_retries": 150,                      # 5.1.0 took about 160 s to ready (RTX 5060 Ti); 6.2.0 reports app ready about 23 s after start (RTX 5070 Ti)
     }
 
 

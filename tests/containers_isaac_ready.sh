@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Isaac Sim spike, stage C: the `isaac` simulator driver. One agent container, PX4 SITL attached to Isaac Sim + Pegasus over the simulator MAVLink interface.
 #   COSIM_ACCEPT_ISAAC_EULA=Y tests/containers_isaac_ready.sh [--config YAML] [--timeout S]     (images first: python3 orchestrator/cosim.py build --config YAML)
-# Needs the NVIDIA Container Toolkit and the nvcr.io/nvidia/isaac-sim:5.1.0 image (docs/CONTAINERS.md, "Isaac Sim"). Not a supported simulator yet.
+# Needs the NVIDIA Container Toolkit and the nvcr.io/nvidia/isaac-sim:6.2.0 image (docs/CONTAINERS.md, "Isaac Sim"). Not a supported simulator yet.
 # Checks (criteria fixed before the first run, docs/EXPERIMENTS.md "Isaac Sim stage C"):
 #   1. a vehicle with no Isaac definition (r1_rover) is refused with its name
 #   2. without the NVIDIA runtime the generator stops with a message naming the NVIDIA Container Toolkit

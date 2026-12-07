@@ -1,0 +1,54 @@
+#!/bin/sh
+#
+# @name Aion Robotics R1 Rover, external MAVLink simulator
+# @type Rover
+# @class Rover
+#
+# This repository's airframe (not in PX4): the R1 of PX4's 4009_gz_r1_rover for a simulator that attaches over PX4's MAVLink simulator
+# interface instead of the Gazebo bridge (Isaac Sim with Pegasus, adapters/isaac_sim/rover.py). Copied into the agent image by
+# docker/agent.Dockerfile. Selected with PX4_SIM_MODEL=none_r1_rover (orchestrator/vehicles.py).
+#
+# Differences from 4009_gz_r1_rover: no SIM_GZ_EN, PX4_SIMULATOR or PX4_GZ_* (so px4-rc.simulator starts simulator_mavlink), and the wheels
+# are mapped to the first two outputs instead of SIM_GZ_WH_*. The motors are reversible (CA_R_REV 3, from the defaults), so pwm_out_sim sends
+# them to the simulator in [-1, 1] in HIL_ACTUATOR_CONTROLS.controls[0] (right) and [1] (left). Every tuning value is 4009's.
+
+. ${R}etc/init.d/rc.rover_differential_defaults
+
+param set-default NAV_ACC_RAD 0.5
+
+# Differential Parameters
+param set-default RD_WHEEL_TRACK 0.3
+param set-default RD_TRANS_DRV_TRN 0.349066
+param set-default RD_TRANS_TRN_DRV 0.174533
+
+# Rover Control Parameters
+param set-default RO_ACCEL_LIM 5
+param set-default RO_DECEL_LIM 10
+param set-default RO_JERK_LIM 30
+param set-default RO_MAX_THR_SPEED 2.1
+
+# Rover Rate Control Parameters
+param set-default RO_YAW_RATE_I 0.01
+param set-default RO_YAW_RATE_P 0.25
+param set-default RO_YAW_RATE_LIM 180
+param set-default RO_YAW_ACCEL_LIM 120
+param set-default RO_YAW_DECEL_LIM 1000
+param set-default RO_YAW_RATE_CORR 1.43
+
+# Rover Attitude Control Parameters
+param set-default RO_YAW_P 5
+
+# Rover Velocity Control Parameters
+param set-default RO_SPEED_LIM 2
+param set-default RO_SPEED_I 0.01
+param set-default RO_SPEED_P 0.1
+param set-default RO_SPEED_RED 1
+
+# Pure Pursuit parameters
+param set-default PP_LOOKAHD_GAIN 1
+param set-default PP_LOOKAHD_MAX 10
+param set-default PP_LOOKAHD_MIN 1
+
+# Actuator mapping: output 1 the right wheels (Motor 1), output 2 the left wheels (Motor 2), as 4009's SIM_GZ_WH_FUNC1/2
+param set-default PWM_MAIN_FUNC1 101
+param set-default PWM_MAIN_FUNC2 102

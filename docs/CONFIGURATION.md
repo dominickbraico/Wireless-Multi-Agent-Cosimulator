@@ -49,6 +49,8 @@ Editing a YAML never requires rebuilding ns-3. ns-3 reads the file each time it 
 | `isaac_one_agent.yaml` | 1 Iris | Isaac Sim spike (experimental) |
 | `isaac_camera.yaml` | 1 Iris | Isaac Sim spike with a camera (experimental) |
 | `isaac_four_agent_mesh_dropout.yaml` | 4 Iris | Mesh-dropout scenario in Isaac Sim (experimental; does not hold real time) |
+| `isaac_rover_two_agent.yaml` | 2 R1 rovers | Rover drive test in Isaac Sim (experimental) |
+| `isaac_rivermark_escort.yaml` | 2 R1 rovers, 2 Iris | Rover escort on NVIDIA's Rivermark environment in Isaac Sim (experimental; does not hold real time) |
 | `custom_consensus.yaml` | 4 x500 | Custom-controller scenario with the template controller (altitude consensus) |
 
 The range figures come from the distance sweep reported in [EXPERIMENTS.md](EXPERIMENTS.md).
@@ -104,6 +106,7 @@ Values of `scenario`:
 | `leader_follower` (default) | One leader flies a square; followers hold a formation | None. See [Roles and formation](#roles-and-formation) |
 | `mesh_dropout` | Agents fly seeded paths so that links drop and recover | `scenario.mesh_dropout.*`, listed in [MESH_DROPOUT.md](MESH_DROPOUT.md) |
 | `rover_drive` | Every agent is a rover and drives a square | `scenario.rover_drive.side_m`, `speed_mps`, `acceptance_radius_m` |
+| `rover_escort` | Every rover drives one straight leg; every multirotor follows one rover over the radio | `scenario.rover_escort.speed_mps`, `altitude_m`, `acceptance_radius_m`, `start_delay_s`, `stop_after_s`, `link_timeout_s`; per agent `drive`, `escort` |
 | `custom` | Every agent runs your own ROS 2 launch file; listed topics cross the radio | `scenario.custom.*`, listed in [CUSTOM_CONTROLLERS.md](CUSTOM_CONTROLLERS.md) |
 
 Values of `simulator`:
@@ -111,7 +114,7 @@ Values of `simulator`:
 | `type` | Keys |
 |---|---|
 | `gazebo` | `world`, `world_name`, `pose_topic`, `gz_partition`, `px4_world_name` |
-| `isaac` (experimental) | `world_name`, a label only: the scene is a fixed ground box. See [CONTAINERS.md](CONTAINERS.md) |
+| `isaac` (experimental) | `world_name`, a label only. `isaac_world`: an NVIDIA environment fetched by `tools/fetch_isaac_world.sh`, as its path in the mirror; without it the scene is a fixed ground box. See [CONTAINERS.md](CONTAINERS.md) |
 
 ## Agents
 
@@ -136,13 +139,15 @@ An agent entry looks like this:
 | `vehicle` | No | Vehicle type: `x500` (default), `r1_rover`, `iris` or `rc_cessna`. Docker deployment only |
 | `role` | No | `leader` or `follower` |
 | `follower_offset` | No | `[x, y, z]` formation offset from the leader, world frame |
+| `drive` | `rover_escort` rovers | `{heading_deg, distance_m}`: the straight leg, heading in ENU degrees (0 = East, 90 = North) |
+| `escort` | `rover_escort` multirotors | Name of the rover agent this drone follows; each rover has at most one escort |
 | `launch_args` | No | Launch arguments for this agent, `scenario.type: custom` only. See [CUSTOM_CONTROLLERS.md](CUSTOM_CONTROLLERS.md) |
 | `camera` | No | `{width, height, rate_hz, save_every}`. `simulator.type: isaac` only |
 
 Notes on `vehicle`:
 
-- `x500` is a multirotor in Gazebo, `r1_rover` is the Aion R1 ground vehicle in Gazebo, and `iris` is the Pegasus
-  multirotor in Isaac Sim. `orchestrator/vehicles.py` holds the registry.
+- `x500` is a multirotor in Gazebo, `r1_rover` is the Aion R1 ground vehicle in Gazebo and Isaac Sim, and `iris` is
+  the Pegasus multirotor in Isaac Sim. `orchestrator/vehicles.py` holds the registry.
 - A vehicle with no definition for the chosen `simulator.type` is refused by name before anything starts.
 - `vehicle` selects the PX4 airframe and the simulator model, and must agree with `px4_gz_model`.
 

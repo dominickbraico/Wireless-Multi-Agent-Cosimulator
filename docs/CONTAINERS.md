@@ -261,15 +261,21 @@ the adapter can hold it and emit only agent names.
 
 ## Isaac Sim (experimental)
 
-`simulator.type: isaac` runs Isaac Sim 5.1.0 headless with Pegasus Simulator v5.1.0 (commit
-`644da37e9d5268e5f9a34e78bdcfd57a8bab82b4`) in the simulator container. The pinned PX4 in each agent container
-connects over the MAVLink simulator interface. The driver is a spike that establishes what Isaac Sim needs. It is not
-a supported simulator.
+`simulator.type: isaac` runs Isaac Sim 6.2.0 headless with Pegasus Simulator v5.1.0 (commit
+`644da37e9d5268e5f9a34e78bdcfd57a8bab82b4`) in the simulator container. Pegasus has no release for Isaac Sim 6.x, so
+the image applies `adapters/isaac_sim/patches/pegasus-isaac-6.2.patch`; see that directory's README. The pinned PX4 in
+each agent container connects over the MAVLink simulator interface. The driver is a spike that establishes what Isaac
+Sim needs. It is not a supported simulator.
 
 | Implemented | Location |
 |---|---|
 | Driver and image | `orchestrator/simulators.py`, `docker/sim-isaac.Dockerfile` |
 | Scene script, one vehicle type (`iris`) | `adapters/isaac_sim/vehicle_sim.py` |
+| Pegasus patch for Isaac Sim 6.2 | `adapters/isaac_sim/patches/` |
+| Fix for an Isaac Sim 6.2.0 defect in physics callbacks | `adapters/isaac_sim/isaac6_compat.py` |
+| Rover vehicle (`r1_rover`): wheel drive on Pegasus' `Vehicle` | `adapters/isaac_sim/rover.py`, `adapters/isaac_sim/assets/r1_rover/` |
+| NVIDIA environments (`simulator.isaac_world`): download with dependencies into a host mirror | `tools/fetch_isaac_world.sh`, `tools/fetch_isaac_world.py` |
+| PX4 airframe for the rover on the MAVLink simulator interface | `px4/airframes/10090_none_r1_rover`, copied by `docker/agent.Dockerfile` |
 | Pose feed, a thread inside the Isaac process | `adapters/isaac_sim/pose_feed.py` |
 | Real-time factor from the pose feed | `tools/analyze_isaac.py`, `tools/timehealth.py` |
 | Camera stream over the management network | `adapters/isaac_sim/camera_stream.py`, `orchestrator/camera_sink.py` |
@@ -280,16 +286,20 @@ tests are listed as Isaac Sim stages A to F in [EXPERIMENTS.md](EXPERIMENTS.md).
 
 ### Requirements
 
-Measured on the development machine: Ubuntu 24.04, RTX 5060 Ti, driver 580.178.04.
+Measured on the development machine: Ubuntu 24.04 (kernel 7.0), RTX 5070 Ti, driver 595.112.07.
 
 | Requirement | Detail |
 |---|---|
 | NVIDIA GPU and the NVIDIA Container Toolkit | `docker info` must list an `nvidia` runtime. The generator stops with a message when it is missing. |
-| Base image `nvcr.io/nvidia/isaac-sim:5.1.0` | 22.9 GB unpacked. It needs an NVIDIA NGC account and `docker login nvcr.io`. |
+| Base image `nvcr.io/nvidia/isaac-sim:6.2.0` | 31.9 GB unpacked. It needs an NVIDIA NGC account and `docker login nvcr.io`. |
+| Network at build time | The image build fetches Pegasus from GitHub, `alpine:3.20` from Docker Hub and `pymavlink` from PyPI. |
 | Licence acceptance | Set `COSIM_ACCEPT_ISAAC_EULA=Y` yourself for `cosim.py build`, `up` and the tests. Nothing sets it for you. |
 | Privacy setting | `COSIM_ISAAC_PRIVACY_CONSENT` (default `N`) is passed to Isaac Sim as `PRIVACY_CONSENT`. |
 
 With Docker Desktop installed, `docker context ls` may point at its separate engine instead of the host engine.
+
+Isaac Sim 5.1.0 does not start with driver 595.112.07 on an RTX 5070 Ti. Its RTX renderer segfaults within a second of
+`app ready`, also with an empty headless app and no project code. Isaac Sim 6.2.0 starts on the same machine.
 
 ### Implementation facts
 
@@ -304,7 +314,20 @@ With Docker Desktop installed, `docker context ls` may point at its separate eng
   kit application files.
 - Some materials are hosted on NVIDIA's asset server and fail to compile offline. The scene script adds a light and four
   coloured posts when an agent has a camera.
-- The first start compiles shaders, about 160 s to the ready state in one run. Nothing is cached between runs.
+- Isaac Sim reports `app ready` about 23 s after start in each 6.2.0 run. Nothing is cached between runs.
+- Isaac Sim 6.x removed `omni.isaac.core` and `omni.isaac.dynamic_control`. The scene script imports the World from
+  `isaacsim.core.api`, which 6.2.0 still ships as a deprecated extension. The Pegasus patch replaces dynamic control
+  with the PhysX tensor API.
+- Isaac Sim 6.2.0 re-subscribes physics callbacks after `World.reset()` so that each calls the callback registered last.
+  `isaac6_compat.apply()` replaces that method before the scene script creates the World.
+- A rover's PX4 runs airframe `10090_none_r1_rover`: the tuning of `4009_gz_r1_rover`, with the right and left motors
+  on outputs 1 and 2. PX4 sends them in [-1, 1]; `rover.py` sets every wheel joint of that side to the command times
+  30 rad/s, the wheel speed range of PX4's Gazebo bridge for the R1.
+- `rover.py` replaces the wheel joints' drives with velocity drives (stiffness 0, damping 10 N m s/rad, the gain of the
+  R1's Gazebo joint controller). It also makes PhysX collide cylinders as convex meshes: with exact cylinders the R1
+  bounced on its wheels.
+- The rover's Pegasus link runs without lockstep. With lockstep, Pegasus waits for each motor command without a timeout,
+  and PX4's rover controller sends none while its setpoints are not finite; the simulation stopped 3 s after arming.
 
 ## Vehicle types
 
@@ -315,6 +338,7 @@ per physics simulator, because the PX4 airframe and the simulator asset change i
 |---|---|---|---|
 | `x500` (default) | `multirotor` | Gazebo | `4001_gz_x500` |
 | `r1_rover` | `rover` | Gazebo | `4009_gz_r1_rover` (Aion R1, differential drive) |
+| `r1_rover` | `rover` | Isaac Sim (experimental) | `10090_none_r1_rover` (this repository, `px4/airframes/`) |
 | `iris` | `multirotor` | Isaac Sim (experimental) | `none_iris` |
 | `rc_cessna` (work in progress) | `fixedwing` | Gazebo | `4003_gz_rc_cessna` |
 
@@ -330,6 +354,7 @@ To add a vehicle, add one entry to `VEHICLES` per simulator that can run it, and
 | `leader_follower` | Multirotors only: it flies 3-D position setpoints |
 | `mesh_dropout`, mode `roam` | Mixed: a multirotor runs `mesh_flight`, a rover runs `mesh_drive` |
 | `rover_drive` | Rovers only |
+| `rover_escort` | Rovers (leaders) and multirotors (one escort per rover) |
 | `custom` | Any vehicle the user's controller drives; tested with multirotors only |
 
 ## Network technology
@@ -463,6 +488,7 @@ the stack changes.
 | `leader_follower` | `orchestrator/agent_main.py` | `tests/containers_leader_follower.sh` |
 | `mesh_dropout` | `orchestrator/scenario_mesh.py` | `tests/containers_mesh_dropout.sh` |
 | `rover_drive` | `orchestrator/scenario_rover.py` | `tests/containers_rover.sh` |
+| `rover_escort` | `orchestrator/scenario_escort.py` | `tests/containers_escort.sh` |
 | `custom` | `orchestrator/scenario_custom.py` | `tests/containers_custom_template.sh` |
 
 [MESH_DROPOUT.md](MESH_DROPOUT.md) describes the mesh-dropout scenario.
@@ -539,11 +565,25 @@ Wi-Fi standards: the 802.11a, 802.11g and 802.11n examples pass `tests/container
 ## Limitations
 
 - Isaac Sim is an experimental spike. Not implemented: sensors other than one camera, a ROS 2 camera publisher, pacing
-  the simulation to wall time, rovers, NVIDIA environments.
-- Pegasus Simulator supports multirotors only (its README and vehicle page, checked 2026-11-03), so no rover exists for
-  Isaac Sim.
-- Isaac Sim's vehicle link holds real time for one multirotor only. Four multirotors flew the mesh-dropout scenario in
-  one run at a real-time factor of about 0.6, so that run is not valid. See [EXPERIMENTS.md](EXPERIMENTS.md).
+  the simulation to wall time, NVIDIA environments.
+- Pegasus Simulator supports multirotors only (its README and vehicle page, checked 2026-11-03). The Isaac Sim rover is
+  this repository's `rover.py`, tested with the R1 in the rover drive test only. Not tested: rovers in the mesh-dropout
+  scenario on Isaac Sim, a camera on a rover, uneven ground.
+- In the GUI the viewport camera can follow the vehicles (`adapters/isaac_sim/follow_cam.py`): `--camera <agent>|all|top|free`
+  on `demo/run_container_demo.sh`, or write one of those words to `<log dir>/camera` while it runs.
+- NVIDIA environments are fetched, not shipped: `tools/fetch_isaac_world.sh <url>` downloads a USD file from NVIDIA's
+  public asset bucket and every file it references into `~/.cache/cosim/isaac_worlds` (`COSIM_ISAAC_WORLDS`). The
+  simulator container mounts that mirror read-only and has no internet. NVIDIA's terms apply to those files.
+- Rivermark (the 4.5 asset set) references 240 files that are not on the bucket, among them its vegetation: it loads
+  without trees and bushes, and some materials fall back to defaults. It has colliders on drivable surfaces only:
+  vehicles pass through buildings, and spawn points and routes must be on roads. Its fetch is 1,238 files, 3.5 GB.
+- The Isaac Sim rover runs without Pegasus' lockstep, so a motor command can reach the wheels one or more physics steps
+  late. The multirotor keeps lockstep.
+- Isaac Sim's vehicle link holds real time for one multirotor only. Four multirotors flew the mesh-dropout scenario at a
+  real-time factor of about 0.6 on Isaac Sim 5.1.0 and 0.78 on 6.2.0, one run each, so neither run is valid. See
+  [EXPERIMENTS.md](EXPERIMENTS.md).
+- Isaac Sim 6.2.0 deprecates `isaacsim.core.api`, which the scene script and Pegasus use. A later release may remove it.
+- The Pegasus patch is tested with the PX4 MAVLink backend and the Iris only.
 - The fixed-wing `rc_cessna` in the mesh-dropout scenario is work in progress. It has no passing run and is not
   documented further.
 - Not implemented: a rover leader-follower scenario, terrain-aware spawn heights, ground-level obstacle checks.

@@ -4,7 +4,8 @@
 RoverNode is the ground-vehicle counterpart of trajectory_base.TrajectoryNode: it arms in offboard mode, calls `drive_step()` every tick for the
 next target, and disarms when that returns None. RoverDrive (this file, `rover_drive`) visits the corners North, East, South, West of the arming
 point (offsets in metres, NED: x = North, y = East) and ends at the start. Parameters: side (m), speed (m/s), acceptance_radius (m),
-px4_instance, log_csv. mesh_control.mesh_drive is the other subclass.
+px4_instance, log_csv. RoverLine (`rover_line`) drives one straight leg instead: `distance` metres along `heading_deg` (ENU: 0 = East,
+90 = North, the world frame's convention) from the arming point. mesh_control.mesh_drive is another subclass.
 
 Control: the generic `TrajectorySetpoint` (position, NED x/y) with only the `position` flag set in OffboardControlMode. At the PX4 commit
 pinned in px4/Dockerfile the rover module turns that into its own `rover_position_setpoint` (DifferentialOffboardMode.cpp, offboardControl():
@@ -184,8 +185,29 @@ class RoverDrive(RoverNode):
         return self.carrot
 
 
+class RoverLine(RoverDrive):
+    """One straight leg of `distance` m along `heading_deg` (ENU degrees, 0 = East, counter-clockwise), then disarm. The PX4 local frame is
+    NED with north = world y and east = world x, so the leg's end is (north, east) = distance * (sin h, cos h) from the arming point."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.declare_parameter('heading_deg', 0.0)
+        self.declare_parameter('distance', 50.0)
+        h = math.radians(float(self.get_parameter('heading_deg').value))
+        d = float(self.get_parameter('distance').value)
+        self.corners = [(d * math.sin(h), d * math.cos(h))]
+
+    def on_drive_start(self, px, py) -> None:
+        self.carrot = (px, py)
+        self.get_logger().info('Driving the line')
+
+
 def main(args=None) -> None:
     run(RoverDrive, args)
+
+
+def main_line(args=None) -> None:
+    run(RoverLine, args)
 
 
 if __name__ == '__main__':
