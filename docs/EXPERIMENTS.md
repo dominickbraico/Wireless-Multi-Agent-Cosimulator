@@ -55,6 +55,7 @@ tests/containers_static_link.sh
 | `tests/containers_static_link.sh` | Docker | Ping, UDP, isolation, pcap, lag, and that ns-3 runs the configured Wi-Fi standard |
 | `tests/containers_leader_follower.sh` | Docker | The leader-follower flight with the same analysis and criteria |
 | `tests/containers_rover.sh` | Docker | Two rovers each drive a square |
+| `tests/containers_escort.sh` | Docker | Rover escort: rovers drive straight legs, a drone follows each over the radio |
 | `tests/mesh_plan.sh` | Offline | The mesh-dropout flight plans, both modes, 40 seeds each |
 | `tests/containers_mesh_dropout.sh` | Docker | The mesh-dropout flight; criteria in [MESH_DROPOUT.md](MESH_DROPOUT.md) |
 | `tests/custom_relay.sh` | Loopback | The radio relay, YAML validation of the custom scenario, the radio analyzer, the template controller |
@@ -148,6 +149,12 @@ Pass criteria per rover, fixed before the first run:
 | Validity | As for the leader-follower flight, measured from the go signal |
 
 Outputs: `rover/rover_<agent>.csv` (PX4 local position), `<agent>_flight.log`, `rover_report.json`.
+
+To drive the square again without restarting the containers, set `REPEAT=1`. After each drive the test waits: `touch
+<log dir>/again` drives again from where the rovers stopped, and `touch <log dir>/stop` ends the run. With rovers,
+`demo/run_container_demo.sh` does this with a prompt. `tools/rover_drive_again.sh <log dir>` starts one more drive in any
+rover stack that is still up. Later drives write `<agent>_flight_run<N>.log` and `rover/rover_<agent>_run<N>.csv`. The
+PX4 checks judge the first drive only; the ground-truth and validity checks cover every drive.
 
 ## Custom controller
 
@@ -591,6 +598,7 @@ from the pose feed of the first agent (`rtf_from_poses`), as for the four multir
 |---|---|---|
 | 2026-12-06 | Setup 6.2, single run, with Pegasus lockstep | FAIL: the simulation stopped 3 s after arming; neither rover reached a corner |
 | 2026-12-06 | Setup 6.2, single run, rover without lockstep | Not valid: the real-time-factor check FAILED. Every driving check passed. |
+| 2026-12-06 | Setup 6.2, single run, `REPEAT=1` with two drives | PASS: every check, real-time factor worst window 0.958; the second drive completed on both rovers |
 
 | Quantity | agent1 | agent2 |
 |---|---|---|
@@ -609,6 +617,53 @@ from the pose feed of the first agent (`rtf_from_poses`), as for the four multir
   investigated.
 - In the run with lockstep, simulated time stopped at 22.43 s and PX4 logged `simulator_mavlink` poll timeouts. See
   [CONTAINERS.md](CONTAINERS.md), Isaac Sim implementation facts.
+
+### Rover escort on Rivermark
+
+Two Aion R1 rovers drive at 1.5 m/s along the boulevard south of NVIDIA's Rivermark plaza, in opposite directions on
+either side of the median. Runs 1 and 2 used 100 m legs starting 106 m apart; from run 3 the rovers start 33 m apart
+and drive 55 m, passing each other and ending 81 m apart. An Iris escorts each rover at 8 m, following the rover's position as it
+arrives over the emulated radio. Each drone listens only to its own rover (`swarm_node` `leader_id`). A rover stops
+broadcasting 3 s after it disarms, and its drone then lands on the link loss. At 16 dBm the links reach about 51 m.
+
+```bash
+tools/fetch_isaac_world.sh https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/4.5/Isaac/Environments/Outdoor/Rivermark/rivermark.usd
+COSIM_ACCEPT_ISAAC_EULA=Y tests/containers_escort.sh
+```
+
+The route was placed by raycasts against the environment's colliders and checked in a top-down render: the median is
+straight to within 0.11 m over 120 m, neither lane has a step over 2 mm, and nothing lies above the road within 30 m.
+
+Pass criteria, fixed before the first run (`tools/analyze_escort.py`):
+
+| Criterion | Threshold |
+|---|---|
+| Rover sequence | Arms in offboard mode, completes its leg, disarms |
+| Rover ground truth | Ends within 2.0 m of the planned end, never more than 1.5 m from the planned line, z range at most 0.35 m |
+| Drone sequence | Reaches its altitude, lands and disarms, and lands after its rover stopped broadcasting |
+| Tracking while the rover drives | Horizontal error to rover + offset: median at most 2.5 m, 95th percentile at most 5.0 m; median height within 1.0 m of the set altitude |
+| Radio | The rover's state arrives while it drives with no gap over 1.0 s |
+| Validity | As for the leader-follower flight, measured from the go signal |
+
+| Date | Run | Outcome |
+|---|---|---|
+| 2026-12-06 | Setup 6.2, run 1, first load of the environment | Not valid: the real-time-factor check FAILED (worst window 0.463). Every other check passed. |
+| 2026-12-06 | Setup 6.2, run 2 | Not valid: the real-time-factor check FAILED (worst window 0.797). Every other check passed. |
+| 2026-12-06 | Setup 6.2, run 3, 55 m legs starting 33 m apart | Not valid: the real-time-factor check FAILED (worst window 0.814). Every other check passed: rover end errors 0.74 and 0.64 m, drone tracking median 1.93 and 1.98 m, longest message gap 0.12 s. |
+
+| Quantity (run 2) | agent1 / agent2 | agent3 / agent4 |
+|---|---|---|
+| Rover end error, worst distance from the line | 0.68 m, 0.20 m | 0.69 m, 0.20 m |
+| Rover z range (the road falls 0.21 m along the leg) | 0.20 m | 0.23 m |
+| Drone tracking error, median / 95th percentile / max | 2.03 / 2.12 / 2.16 m | 2.00 / 2.08 / 2.15 m |
+| Drone median height above spawn | 7.76 m | 7.77 m |
+| Rover messages received while driving, longest gap | 654, 0.11 s | 653, 0.12 s |
+
+- The tracking error is close to constant: the follower trails its moving target by about 1.4 s at 1.5 m/s.
+- Real-time factor: in run 2 it held 0.78 to 0.85 in every 10 s window, as with four Iris on the ground box (0.78). In
+  run 1 it rose from 0.16 to 0.48 over the first 40 s, then held about 0.75. Run 1 read the environment from disk for
+  the first time; the cause of its slow start is not otherwise established.
+- ns-3 lag at most 4.12 ms (run 1) and 0.30 ms (run 2).
 
 ## Demo with the Gazebo GUI
 

@@ -4,12 +4,15 @@
 #
 #   demo/run_container_demo.sh [--config YAML] [--world NAME] [--no-gui] [--no-map] [--no-markers] [--show-plan] [--halos] [--no-prompt] [--wireshark AGENT]
 #
-#   --config Y   experiment YAML (default: config/experiments/five_agent_wifi.yaml). Its `scenario.type` picks the flight: leader_follower (default) or mesh_dropout,
+#   --config Y   experiment YAML (default: config/experiments/five_agent_wifi.yaml). Its `scenario.type` picks the flight: leader_follower (default), mesh_dropout
+#                rover_drive (e.g. config/experiments/isaac_rover_two_agent.yaml) or rover_escort (config/experiments/isaac_rivermark_escort.yaml),
 #                e.g. --config config/experiments/four_agent_mesh_dropout_baylands.yaml (docs/MESH_DROPOUT.md)
 #   --world N    Gazebo world (default: from the YAML; Fuel models, e.g. baylands, are downloaded once into a host cache, see docs/CONTAINERS.md)
 #   --no-gui     do not open the Gazebo GUI           --no-map  do not open the live map
 #   --no-markers do not draw the coloured trail behind each vehicle in the Gazebo GUI (demo/path_markers.py); --show-plan also draws the planned paths, --halos a yellow halo on each vehicle
 #   --no-prompt  start the flight after a 5 s countdown instead of waiting for Enter
+#   --camera M   Isaac Sim only: the viewport camera follows the vehicles. M = an agent name (chase it), all (every vehicle in view), top (overhead)
+#                or free (default: you move it). Switch while running: echo <M> > <log dir>/camera (adapters/isaac_sim/follow_cam.py)
 #   --wireshark A  batman-adv configs (network.mesh): Wireshark on the host shows agent A's mesh0 live (what enters the emulated radio), filtered to
 #                relayed pings. With batman-adv a terminal window also shows agent1's current route to agent3 (tools/batman_watch.py).
 #                e.g. demo/run_container_demo.sh --config config/experiments/batman_transition.yaml --wireshark agent2   (docs/CONTAINERS.md)
@@ -25,6 +28,7 @@ GUI=1; MAP=1; MARKERS=1; SHOWPLAN=""; HALOS=""; PROMPT=1; WORLD=""; WSAGENT=""; 
 while [ $# -gt 0 ]; do case "$1" in
   --no-gui) GUI=0;; --no-map) MAP=0;; --no-markers) MARKERS=0;; --show-plan) SHOWPLAN=1;; --halos) HALOS=1;; --no-prompt) PROMPT=0;;
   --world) shift; WORLD="${1:?--world needs a name}";;
+  --camera) shift; export COSIM_ISAAC_CAMERA="${1:?--camera needs a mode: an agent name, all, top or free}";;
   --wireshark) shift; WSAGENT="${1:?--wireshark needs an agent name, e.g. agent2}";;
   --config) shift; CFG="${1:?--config needs a path}";; --config=*) CFG="${1#--config=}";;
   *) echo "unknown option $1"; exit 2;; esac; shift; done
@@ -39,6 +43,8 @@ case "$SCEN" in
   leader_follower) TESTSCRIPT="$ROOT/tests/containers_leader_follower.sh";;
   mesh_dropout)    TESTSCRIPT="$ROOT/tests/containers_mesh_dropout.sh"
                    [ "$MESH" = batman_adv ] && TESTSCRIPT="$ROOT/tests/containers_batman_transition.sh";;
+  rover_drive)     TESTSCRIPT="$ROOT/tests/containers_rover.sh";;
+  rover_escort)    TESTSCRIPT="$ROOT/tests/containers_escort.sh";;
   *) echo "unknown scenario.type '$SCEN' in $CFG"; exit 2;;
 esac
 TESTPID=""; GUIPID=""; MAPPID=""; MARKPID=""; WSPID=""
@@ -90,7 +96,7 @@ echo "logs: $OUT   (host reaches the simulator from $GWIP, gz partition $GZPART)
 
 say "Starting the containers: simulator, ns-3 and one per agent (about 1 to 3 min)"
 # PX4_WORLD empty means the YAML's world (the test script only passes --world when it is non-empty)
-WAIT_FOR_GUI=1 OUT="$OUT" SIDE="$SIDE" ALT="$ALT" SPEED="$SPEED" PX4_WORLD="$WORLD" \
+REPEAT=$([ "$SCEN" = rover_drive ] && [ $PROMPT = 1 ] && echo 1 || echo 0) WAIT_FOR_GUI=1 OUT="$OUT" SIDE="$SIDE" ALT="$ALT" SPEED="$SPEED" PX4_WORLD="$WORLD" \
   "$TESTSCRIPT" --config "$CFG" > "$OUT/test.out" 2>&1 &
 TESTPID=$!
 for i in $(seq 1 400); do grep -q "waiting on the ground" "$OUT/test.out" 2>/dev/null && break
@@ -119,6 +125,8 @@ fi
 
 if [ $GUI = 1 ] && [ "$SIMTYPE" = isaac ]; then
   echo "The Isaac Sim window was opened by the simulator container (drag in it to move the camera)."
+  echo "Camera: ${COSIM_ISAAC_CAMERA:-free}. Switch at any time with one of:"
+  echo "  $(python3 -c "import yaml,sys; print(' | '.join(['echo ' + a['name'] for a in yaml.safe_load(open(sys.argv[1]))['agents']] + ['echo all', 'echo top', 'echo free']))" "$CFG") > \"$OUT/camera\""
 elif [ $GUI = 1 ]; then
   say "Opening the Gazebo GUI (on the host, attached to the simulator container)"
   # clean environment so ROS 2's gz stub / libraries cannot interfere
@@ -166,6 +174,24 @@ if [ "$SCEN" = mesh_dropout ]; then
   else
     say "Flying: take-off, the wanderer flies its seeded random path and an excursion that drops links, then returns to its spawn point (about 2 to 3 min)"
   fi
+elif [ "$SCEN" = rover_drive ]; then
+  say "Driving: every rover arms, drives a square from its spawn point (scenario.rover_drive) and disarms (about 40 s)"
+  if [ $PROMPT = 1 ]; then                               # the stack stays up between drives (tests/containers_rover.sh REPEAT=1)
+    seen=0
+    while kill -0 $TESTPID 2>/dev/null; do
+      c=$(grep -c "^=== Drive [0-9]* finished" "$OUT/test.out" 2>/dev/null); c=${c:-0}
+      if [ "$c" -gt "$seen" ]; then
+        seen=$c; [ "$c" -gt 1 ] && grep -E "^(PASS|FAIL)  .* drive $c " "$OUT/test.out"
+        printf '\nDrive %s finished. Press Enter to drive the square again from where the rovers are, or type q and Enter to finish: ' "$c"
+        read -r ans
+        if [ "$ans" = q ]; then touch "$OUT/stop"; break; fi
+        say "Driving again"; touch "$OUT/again"
+      fi
+      sleep 1
+    done
+  fi
+elif [ "$SCEN" = rover_escort ]; then
+  say "Escort: the drones take off, then each rover drives its leg and its drone follows it over the emulated link; the drones land when their rover stops (about 2 min)"
 else
   say "Flying: take-off, the leader flies a ${SIDE} m square, the followers track it over the emulated link (about 90 s)"
 fi
@@ -173,7 +199,7 @@ wait $TESTPID; RC=$?
 TESTPID=""
 [ -n "$MARKPID" ] && { kill "$MARKPID" 2>/dev/null; MARKPID=""; }     # the drawn trace stays in the GUI
 say "Finished. Checks:"
-grep -E "^(PASS|FAIL)|^plan:|formation error|swarm link|^heartbeats:|^modelled drop" "$OUT/test.out" | cut -c1-260
+grep -E "^(PASS|FAIL|RESULT)|^plan:|formation error|swarm link|^heartbeats:|^modelled drop" "$OUT/test.out" | cut -c1-260
 grep -h "^note  RTF" "$OUT/test.out" | cut -c1-230
 if grep -q "^note  RTF" "$OUT/test.out"; then
   echo "(Attaching the Gazebo GUI makes the simulator pause for a moment while it sends the scene. That happens on the ground before take-off, so the check"
@@ -184,6 +210,10 @@ if grep -q "^FAIL  Gazebo RTF" "$OUT/test.out"; then
 fi
 if [ "$MESH" = batman_adv ]; then
   echo; echo "Route log: $OUT/mesh_routes/   captures: $OUT/capture/ (open the *_mesh0.pcap files in Wireshark)   report: $OUT/batman_report.json"
+elif [ "$SCEN" = rover_escort ]; then
+  echo; echo "Report: $OUT/escort_report.json     final map: $OUT/comm_map.png     all logs: $OUT"
+elif [ "$SCEN" = rover_drive ]; then
+  echo; echo "Report: $OUT/rover_report.json     PX4 positions: $OUT/rover/     all logs: $OUT"
 elif [ "$SCEN" = mesh_dropout ]; then
   echo; echo "Maps before / during / after the dropout: $OUT/comm_map_dropout.png     timeline: $OUT/mesh_dropout.png     all logs: $OUT"
 else

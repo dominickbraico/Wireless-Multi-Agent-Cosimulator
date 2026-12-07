@@ -1,0 +1,78 @@
+# Isaac Sim (experimental, docs/CONTAINERS.md "Isaac Sim"): rover escort on NVIDIA's Rivermark environment. Two Aion R1 rovers start 30 m apart
+# along the boulevard south of the Rivermark plaza (33 m apart in a straight line, so every link is up), drive 55 m towards and past each other
+# on either side of its median, and end 81 m apart; an Iris escorts each one at 8 m.
+# Each drone follows its rover's position as received over the emulated radio (scenario rover_escort, orchestrator/scenario_escort.py).
+# Needs the environment in the host mirror first (about 3.5 GB; NVIDIA's terms apply, it is not part of this repository):
+#   tools/fetch_isaac_world.sh https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/4.5/Isaac/Environments/Outdoor/Rivermark/rivermark.usd
+# and COSIM_ACCEPT_ISAAC_EULA=Y. Route geometry (checked by raycasts against the environment's colliders, 2026-12-06): the median is a straight
+# line through (33.86, -63.88) at 28.45 degrees north of east; the eastbound lane used is 6 m south of it, the westbound lane 8 m north.
+# Road surface z there: 6.72 m at the west end, 6.51 m at the east end, no step over 2 mm along either lane, nothing above it within 30 m.
+experiment:
+  name: isaac_rivermark_escort
+  duration_s: 180
+  log_dir: logs/${name}_${timestamp}
+time:
+  ns3_sync_mode: BestEffort        # BestEffort | HardLimit
+  ns3_hard_limit_s: 0.1
+  max_lag_ms: 10                   # run flagged invalid above this
+  min_rtf: 0.95
+  rtf_window_s: 5.0                # sliding-mean window for the RTF validity check
+network:
+  backend: ns3                     # network emulator engine (only ns3 exists; a 'netem' stress backend would be another)
+  technology: wifi                 # radio technology = which ns-3 scenario runs; see docs/CONTAINERS.md 'Changing the networking technology'
+  wifi:
+    standard: 80211a
+    mac: adhoc
+    rate_manager: ConstantRate
+    data_mode: OfdmRate12Mbps
+    control_mode: OfdmRate6Mbps
+    tx_power_dbm: 16.0             # range to the -82 dBm cutoff about 51 m with the loss model below: each drone stays within about 9 m of its rover; the pairs start 33 m and end 81 m apart
+    error_rate_model: TableBased   # TableBased (ns-3 default for Yans) | Nist
+    retry_limit: null              # null = ns-3 default (7 attempts)
+    phy:                           # receiver parameters; defaults are ns-3's, all hardware-measurable
+      rx_noise_figure_db: 7.0
+      preamble_detection_min_rssi_dbm: -82.0   # frames weaker than this are never detected (hard cutoff)
+      preamble_detection_snr_db: 4.0           # ... or with SNR below this
+      cca_ed_threshold_dbm: -62.0
+      rx_sensitivity_dbm: -101.0
+  channel:
+    loss:
+      - {type: LogDistance, exponent: 3.0, ref_distance_m: 1.0, ref_loss_db: 46.6777}
+    delay: ConstantSpeed
+  pose:
+    transport: udp
+    listen_addr: 127.0.0.1         # where the ns-3 pose listener binds (mgmt network in Docker)
+    port: 5600
+    rate_hz: 50
+  radio_subnet: 10.10.0.0/24
+  radio_firewall:                  # default-deny on radio0 inside each agent; absent = no firewall (link tests)
+    enabled: true
+    allow_udp_ports: [17900, 18149]   # RTPS ports of DDS domain 42 (7400 + 250*42 .. +249)
+  mgmt:                            # unemulated management network: simulator <-> agents, never agent <-> agent
+    bridge: br-mgmt
+    subnet: 10.20.0.0/24
+    bridge_ip: 10.20.0.1           # simulator side (Gazebo, pose bridge, ns-3) lives here
+# Isaac Sim (experimental, docs/CONTAINERS.md "Isaac Sim"): the mesh-dropout scenario of four_agent_mesh_dropout.yaml with four Pegasus Iris multirotors on Isaac Sim's flat ground box,
+# each with its own PX4 over the simulator MAVLink interface (TCP 4560 + px4_instance). Same radio, layout and scenario settings as that config; only the vehicles and the simulator differ.
+# Needs the NVIDIA Container Toolkit and COSIM_ACCEPT_ISAAC_EULA=Y.
+# Wi-Fi/PHY of five_agent_wifi.yaml with the Tx power lowered to 4 dBm: the signal reaches the receiver floor at about 20.5 m (tools/link_budget.py).
+agents:
+  # Rover agent1 drives east (heading 28.45), rover agent3 west (208.45). Each drone spawns 4 m behind its rover and keeps that horizontal offset.
+  # Spawn z: the road surface there (raycast) plus 0.1 m for a rover, 0.3 m for an Iris.
+  - {name: agent1, vehicle: r1_rover, radio_ip: 10.10.0.1, mgmt_ip: 10.20.0.11, px4_instance: 0, spawn_pose: [67.49, -52.48, 6.82, 28.45],  tap: tap-a1, bridge: br-a1, initial_position: [67.49, -52.48, 6.82], antenna_offset: [0, 0, 0.3], drive: {heading_deg: 28.45, distance_m: 55.0}}
+  - {name: agent2, vehicle: iris,     radio_ip: 10.10.0.2, mgmt_ip: 10.20.0.12, px4_instance: 1, spawn_pose: [63.97, -54.39, 7.02, 28.45],  tap: tap-a2, bridge: br-a2, initial_position: [63.97, -54.39, 7.02], antenna_offset: [0, 0, 0.1], escort: agent1}
+  - {name: agent3, vehicle: r1_rover, radio_ip: 10.10.0.3, mgmt_ip: 10.20.0.13, px4_instance: 2, spawn_pose: [87.20, -25.88, 6.74, 208.45], tap: tap-a3, bridge: br-a3, initial_position: [87.20, -25.88, 6.74], antenna_offset: [0, 0, 0.3], drive: {heading_deg: 208.45, distance_m: 55.0}}
+  - {name: agent4, vehicle: iris,     radio_ip: 10.10.0.4, mgmt_ip: 10.20.0.14, px4_instance: 3, spawn_pose: [90.72, -23.98, 6.93, 208.45], tap: tap-a4, bridge: br-a4, initial_position: [90.72, -23.98, 6.93], antenna_offset: [0, 0, 0.1], escort: agent3}
+scenario:
+  type: rover_escort               # orchestrator/scenario_escort.py; docs/EXPERIMENTS.md, "Rover escort"
+  rover_escort:
+    speed_mps: 1.5                 # rover speed along its leg (the R1's limit is 2 m/s)
+    altitude_m: 8.0                # drones' altitude above their take-off point
+    acceptance_radius_m: 1.0
+    start_delay_s: 20.0            # the rovers wait this long after the go signal, while the drones take off
+    stop_after_s: 3.0              # a rover stops broadcasting this long after it disarms; its drone then lands (link timeout)
+    link_timeout_s: 2.5
+simulator:
+  type: isaac
+  world_name: rivermark
+  isaac_world: Assets/Isaac/4.5/Isaac/Environments/Outdoor/Rivermark/rivermark.usd     # inside the mirror (tools/fetch_isaac_world.sh)
